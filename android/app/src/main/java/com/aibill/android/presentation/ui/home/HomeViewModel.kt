@@ -2,6 +2,7 @@ package com.aibill.android.presentation.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.aibill.android.data.local.datastore.UserPreferences
 import com.aibill.android.data.notification.AutomationHealthSource
 import com.aibill.android.domain.model.Result
 import com.aibill.android.domain.model.Transaction
@@ -19,6 +20,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -44,6 +46,7 @@ class HomeViewModel @Inject constructor(
     private val reviewQueue: ReviewQueue,
     private val widgetSyncScheduler: com.aibill.android.service.WidgetSyncScheduler,
     private val automationHealthSource: AutomationHealthSource,
+    private val userPreferences: UserPreferences,
 ) : ViewModel() {
 
     data class HomeUiState(
@@ -59,6 +62,14 @@ class HomeViewModel @Inject constructor(
 
     sealed class UiEvent {
         data class ShowError(val message: String) : UiEvent()
+
+        /**
+         * 该请求 Android 13+ 的通知权限了（设备上只发一次，见 [maybeRequestNotificationPermission]）。
+         *
+         * 请求本身要 Activity，ViewModel 不持有 Context（类 KDoc 约定），所以做成事件，
+         * 由 HomeScreen 用 rememberLauncherForActivityResult 发起。
+         */
+        data object RequestNotificationPermission : UiEvent()
     }
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -76,6 +87,25 @@ class HomeViewModel @Inject constructor(
     init {
         refresh()
         observePendingNotifications()
+        maybeRequestNotificationPermission()
+    }
+
+    /**
+     * 首次进首页（= 登录成功后的第一屏）请求一次 POST_NOTIFICATIONS。
+     *
+     * - 先落「已问过」标记再发事件：标记与请求之间不再有可插入的第二次路径
+     *   （进程内 init 只跑一次，跨进程靠 DataStore）；
+     * - 用户拒绝后不重复骚扰：已问过就不再发事件，想去系统设置开有设置页入口；
+     * - 已经授权的情况由 HomeScreen 自己判断跳过，不白弹一次系统对话框。
+     */
+    private fun maybeRequestNotificationPermission() {
+        viewModelScope.launch {
+            val asked = runCatching { userPreferences.notificationPermissionAsked.first() }
+                .getOrDefault(true)
+            if (asked) return@launch
+            userPreferences.setNotificationPermissionAsked()
+            _uiEvent.send(UiEvent.RequestNotificationPermission)
+        }
     }
 
     private fun observePendingNotifications() {

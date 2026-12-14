@@ -1,5 +1,10 @@
 package com.aibill.android.presentation.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -42,9 +47,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -117,6 +124,13 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    // Android 13+ POST_NOTIFICATIONS：只在这里发起（HomeViewModel 发一次性事件）。
+    // 拒绝也不做任何后续诱导——用户想开时走设置页的「去系统设置」入口。
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* 结果不处理：授权后系统直接放行，拒绝不再重复请求 */ }
 
     LaunchedEffect(Unit) {
         // 用 collect 而不是 collectLatest：SnackbarHostState 自己排队，
@@ -125,6 +139,17 @@ fun HomeScreen(
             when (event) {
                 is HomeViewModel.UiEvent.ShowError ->
                     snackbarHostState.showSnackbar(event.message)
+
+                HomeViewModel.UiEvent.RequestNotificationPermission -> {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    // 已经授权 / 低版本无需权限：静默跳过，不白弹对话框
+                    if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
             }
         }
     }

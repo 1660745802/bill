@@ -4,11 +4,23 @@
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { zodResponse } from '../lib/validate.js'
 import { authMiddleware } from '../middleware/auth.js'
 import { getDb } from '../db/index.js'
 import { matchParse, backfillLanding } from '../lib/parse-landing.js'
 import { applyTxn } from '../lib/account-balance.js'
 import { pageParam } from '../lib/pagination.js'
+
+/**
+ * 用户输入 → LIKE 的「包含」模式，转义通配符。
+ *
+ * 不转义时 `%` 匹配任意串、`_` 匹配任意单字符：搜「100%」会命中所有含「100」的备注，
+ * 搜「a_b」也会命中「axb」。转义符用反斜杠，**调用处的 SQL 必须带 `ESCAPE '\'`**
+ * （SQLite 没有默认转义符，只在参数里加反斜杠是无效的）。
+ */
+function escapeLike(input: string): string {
+  return input.replace(/[\\%_]/g, (ch) => `\\${ch}`)
+}
 
 const transactionItemSchema = z.object({
   client_id: z.string().uuid().optional(),
@@ -209,7 +221,7 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       if (err instanceof ValidationError) {
         reply.code(400)
@@ -265,8 +277,11 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
       params.push(Number(query.account_id), Number(query.account_id))
     }
     if (query.keyword) {
-      whereClauses.push('t.description LIKE ?')
-      params.push(`%${query.keyword}%`)
+      /* LIKE 的通配符要转义：搜「100%」或「a_b」时 `%`/`_` 会被当成通配符，
+         于是「100%」匹配到所有含「100」的记录——用户看到的是「搜不准」。
+         转义字符用反斜杠，必须同时写 `ESCAPE '\'` 才生效（SQLite 默认没有转义字符）。 */
+      whereClauses.push("(t.description LIKE ? ESCAPE '\\')")
+      params.push(`%${escapeLike(query.keyword)}%`)
     }
     if (query.tag) {
       // tags 字段是 JSON 数组字符串，用 LIKE 模糊匹配
@@ -293,7 +308,11 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
          LEFT JOIN accounts a ON t.account_id = a.id
          LEFT JOIN accounts ta ON t.target_account_id = ta.id
          WHERE ${whereStr}
-         ORDER BY t.date DESC, t.created_at DESC
+         /* id 兵底：created_at 是秒级（datetime('now')），自动入账和批量导入
+            常出现同秒多条——只按 date+created_at 排序时顺序不稳定，
+            翻页会漏行/重复行。id 单调递增，是天然的稳定序。
+            （模板字符串里不要写反引号，会截断 SQL。） */
+         ORDER BY t.date DESC, t.created_at DESC, t.id DESC
          LIMIT ? OFFSET ?`,
       )
       .all(...params, pageSize, offset)
@@ -359,7 +378,8 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
          LEFT JOIN accounts a ON t.account_id = a.id
          LEFT JOIN accounts ta ON t.target_account_id = ta.id
          WHERE t.user_id = ? AND t.deleted_at IS NOT NULL
-         ORDER BY t.deleted_at DESC
+         /* 同秒删除（批量删）靠 id 兵底，否则翻页顺序不稳定（同列表页口径） */
+         ORDER BY t.deleted_at DESC, t.id DESC
          LIMIT ? OFFSET ?`,
       )
       .all(userId, pageSize, offset)
@@ -554,7 +574,7 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       if (err instanceof ValidationError) {
         reply.code(400)

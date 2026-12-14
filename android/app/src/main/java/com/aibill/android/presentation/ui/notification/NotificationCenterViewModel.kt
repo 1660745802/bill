@@ -52,6 +52,14 @@ class NotificationCenterViewModel @Inject constructor(
          * 界面用带 action 的 Snackbar 渲染；用户点「撤销」再调 [restoreItem]。
          */
         data class ShowUndoIgnored(val message: String, val recordId: Long) : UiEvent()
+
+        /**
+         * 跳转交易详情（「已自动记录」行点进去纠错）。
+         *
+         * 交易 id 在 `pending_transactions` 里（`linked_client_id` 换出 `server_transaction_id`），
+         * 必须在协程里查，所以用事件把结果交给 UI 导航，而不是在 Composable 里读库。
+         */
+        data class OpenTransactionDetail(val transactionId: Int) : UiEvent()
     }
 
     private val _uiEvent = Channel<UiEvent>(Channel.BUFFERED)
@@ -256,6 +264,45 @@ class NotificationCenterViewModel @Inject constructor(
         viewModelScope.launch {
             reviewQueue.restore(id)
             _uiEvent.send(UiEvent.ShowToast("已恢复"))
+        }
+    }
+
+    /**
+     * 「已自动记录」行点进去看流水。
+     *
+     * 找不到关联交易（已删除 / 已撤销 / 老行无 linkedClientId）就如实提示，不跳空白详情页。
+     */
+    fun openConfirmedTransaction(id: Long) {
+        viewModelScope.launch {
+            val transactionId = reviewQueue.findLinkedTransactionId(id)
+            if (transactionId == null) {
+                _uiEvent.send(UiEvent.ShowToast("找不到对应的流水，可能已被删除"))
+            } else {
+                _uiEvent.send(UiEvent.OpenTransactionDetail(transactionId))
+            }
+        }
+    }
+
+    /**
+     * 「已自动记录」行上的「改分类」：写回服务端那一笔，不动审计行。
+     *
+     * 走与详情页同一个 `updateTransaction`（服务端 PATCH 语义，只传 category_id），
+     * 不新建分类选择/保存的第二套实现。
+     */
+    fun changeConfirmedCategory(id: Long, categoryId: Int) {
+        viewModelScope.launch {
+            val transactionId = reviewQueue.findLinkedTransactionId(id)
+            if (transactionId == null) {
+                _uiEvent.send(UiEvent.ShowToast("找不到对应的流水，可能已被删除"))
+                return@launch
+            }
+            when (val result = transactionRepository.updateTransaction(transactionId, mapOf("category_id" to categoryId))) {
+                is Result.Success -> _uiEvent.send(UiEvent.ShowToast("分类已更新"))
+                is Result.Error -> _uiEvent.send(
+                    UiEvent.ShowToast(result.message.ifBlank { "分类更新失败，请重试" }),
+                )
+                else -> Unit
+            }
         }
     }
 }

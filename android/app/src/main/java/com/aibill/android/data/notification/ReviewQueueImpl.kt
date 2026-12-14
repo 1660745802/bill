@@ -1,6 +1,7 @@
 package com.aibill.android.data.notification
 
 import com.aibill.android.data.local.dao.NotificationRecordDao
+import com.aibill.android.data.local.dao.PendingTransactionDao
 import com.aibill.android.domain.model.NotificationRecord
 import com.aibill.android.domain.notification.ReviewQueue
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +18,7 @@ import javax.inject.Singleton
 @Singleton
 class ReviewQueueImpl @Inject constructor(
     private val dao: NotificationRecordDao,
+    private val pendingTransactionDao: PendingTransactionDao,
 ) : ReviewQueue {
 
     override fun observe(sinceMillis: Long): Flow<List<NotificationRecord>> =
@@ -28,6 +30,11 @@ class ReviewQueueImpl @Inject constructor(
     override fun observePendingCount(): Flow<Int> = dao.observePendingCount()
 
     override suspend fun findById(id: Long): NotificationRecord? = dao.findById(id)?.toDomain()
+
+    override suspend fun findLinkedTransactionId(id: Long): Int? {
+        val clientId = dao.findById(id)?.linkedClientId ?: return null
+        return pendingTransactionDao.findByClientId(clientId)?.serverTransactionId
+    }
 
     override suspend fun ignore(id: Long) = dao.updateStatus(id, NotificationRecord.STATUS_IGNORED)
 

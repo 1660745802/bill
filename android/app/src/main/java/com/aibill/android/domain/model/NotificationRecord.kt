@@ -9,6 +9,10 @@ package com.aibill.android.domain.model
  *
  * 字段与 Entity 同名同义，只保留读路径用到的列；
  * [status] 取值 `raw` / `parsed` / `confirmed` / `ignored`。
+ *
+ * [linkedClientId] 是该笔在记账侧的 `clientId`（同 `pending_transactions.client_id`）：
+ * 「已自动记录」行靠它找到对应交易详情（纠错 / 改分类），也是撤销后回写审计行的 key。
+ * 老行（本列之前写入）可能是 null，此时只展示、不可跳转。
  */
 data class NotificationRecord(
     val id: Long = 0,
@@ -19,6 +23,7 @@ data class NotificationRecord(
     val parsedType: String? = null,
     val parsedDescription: String? = null,
     val status: String = "raw",
+    val linkedClientId: String? = null,
     val receivedAt: Long = 0,
 ) {
     companion object {
@@ -31,7 +36,7 @@ data class NotificationRecord(
         /** 已确认入账（通知中心里「最近已确认」的展示项）。 */
         const val STATUS_CONFIRMED = "confirmed"
 
-        /** 已忽略（可恢复；纯状态回滚，无入账副作用）。 */
+        /** 已忽略（可恢复；纯状态回滚，无入账副作用）。也算撤销自动入账后的回写状态。 */
         const val STATUS_IGNORED = "ignored"
     }
 }

@@ -94,7 +94,8 @@ describe('parse-pipeline · runParse 的 interface', () => {
     const out = await call('肯德基消费45.00元')
     expect(out).toEqual({
       kind: 'ai_error',
-      message: '上游超时',
+      message: 'AI 响应超时，这次没记上；可以重试或手动记账',
+      failureCode: 'AI_TIMEOUT',
       httpStatus: 504,
       outcome: 'unavailable',
       rawInput: '肯德基消费45.00元',

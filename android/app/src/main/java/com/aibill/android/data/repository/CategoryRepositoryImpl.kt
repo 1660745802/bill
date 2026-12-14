@@ -82,6 +82,9 @@ class CategoryRepositoryImpl @Inject constructor(
         }
     }
 
+    /** 按 id 取本地已同步的分类名（供回执文案）。不写库、不请求网络。 */
+    override suspend fun getCategoryName(id: Int): String? = categoryDao.getById(id)?.name
+
     /** PR #61：分类 CRUD 下沉 */
     override suspend fun createCategory(name: String, type: String, icon: String, sortOrder: Int): Result<Unit> {
         val response = safeApiCall {

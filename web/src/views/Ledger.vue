@@ -17,6 +17,7 @@ import SheetRow from '@/components/ui/SheetRow.vue'
 import Money from '@/components/ui/Money.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import Notice from '@/components/ui/Notice.vue'
 import Skeleton from '@/components/ui/Skeleton.vue'
 import EditTransactionModal from '@/components/EditTransactionModal.vue'
 import { useChartColors, tone, CATEGORY_PALETTE, baseScales } from '@/utils/chart'
@@ -80,6 +81,11 @@ const transactions = ref<Transaction[]>([])
 const txLoading = ref(false)
 const txTotal = ref(0)
 const txPage = ref(1)
+/* 加载失败必须与「本来就没有记录」分开：过去 catch 里只有 `/* ignore *\/`，
+   断网/500 时列表是空的，页面就照着空列表说「还没有记账」——
+   用户会以为自己记的账丢了（数据其实好好在库里）。 */
+const txError = ref('')
+const lastAppend = ref(false)
 const txPageSize = 20
 const hasMore = computed(() => txPage.value * txPageSize < txTotal.value)
 
@@ -108,6 +114,7 @@ let observer: IntersectionObserver | null = null
 
 async function fetchTransactions(append = false) {
   txLoading.value = true
+  lastAppend.value = append
   try {
     const { start_date: startDate, end_date: endDate } = period.range
 
@@ -121,8 +128,16 @@ async function fetchTransactions(append = false) {
     if (data.code === 0) {
       transactions.value = append ? [...transactions.value, ...data.data.items] : data.data.items
       txTotal.value = data.data.total
+      txError.value = ''
+    } else {
+      txError.value = data.message || '流水没能加载出来'
     }
-  } catch { /* ignore */ } finally {
+  } catch (e: any) {
+    // 保留已有内容（刷新失败≠账没了）；只有首次加载才整块换成错误态
+    txError.value = e?.response?.data?.message || (e?.code === 'ECONNABORTED'
+      ? '加载超时，请检查网络后重试'
+      : '流水加载失败，请检查网络后重试')
+  } finally {
     txLoading.value = false
     // 每一页加载完都试一次：分页渲染完成高度才算数，否则会拿旧的 scrollHeight 判断
     nextTick(tryRestoreScroll)
@@ -354,19 +369,46 @@ watch(activeTab, (tab) => {
 })
 watch(filterType, () => nextTick(setupObserver))
 
+/* ── URL 是筛选项的第二真源 ───────────────────────────
+   过去筛选/搜索只活在 sessionStorage 里：URL 永远是 `/ledger`，于是
+   分享链接、收藏、新标签页打开都给不出「同一屏」；用户也说不清自己看的是哪一屏。
+   现在 `?m=2026-03&kw=星巴克&type=expense&tab=stats` 描述整屏状态，
+   **进页面时 URL 优先**（分享链接拿着别人的状态），然后双向同步。 */
+function applyUrlState() {
+  const q = route.query
+  if (typeof q.m === 'string' && /^\d{4}-\d{2}$/.test(q.m)) period.set(q.m)
+  if (typeof q.kw === 'string') keyword.value = q.kw
+  if (typeof q.type === 'string' && TYPE_FILTERS.some(o => o.value === q.type)) filterType.value = q.type
+  if (q.tab === 'stats' || q.tab === 'transactions') activeTab.value = q.tab
+}
+
+function syncUrl() {
+  const next: Record<string, string> = { m: period.current }
+  if (keyword.value) next.kw = keyword.value
+  if (filterType.value) next.type = filterType.value
+  if (activeTab.value === 'stats') next.tab = 'stats'
+  // 同值不写：否则每次输入/切 tab 都多一条历史记录，返回键要按很多次
+  const now = Object.entries(route.query)
+    .map(([k, v]) => [k, String(v ?? '')] as const)
+    .filter(([, v]) => v !== '')
+    .sort(([a], [b]) => a.localeCompare(b))
+  const want = Object.entries(next).sort(([a], [b]) => a.localeCompare(b))
+  if (JSON.stringify(now) === JSON.stringify(want)) return
+  router.replace({ query: next })
+}
+
+watch([keyword, filterType, activeTab, () => period.current], syncUrl)
+
 onMounted(async () => {
-  // 从别处带筛选条件进来：仪表上的「本月支出」读数就链到这里
-  const qType = route.query.type
-  if (typeof qType === 'string' && TYPE_FILTERS.some(o => o.value === qType)) {
-    filterType.value = qType
-    router.replace({ query: {} })
-  }
+  // 先套用 URL（仪表上的「本月支出」读数链到 `?type=expense`，分享链接带整屏状态）
+  applyUrlState()
 
   // 先记下目标位置，再开始拉数据：顺序反了就拿不到旧位置
   const saved = ledger.recall(scrollKeyNow.value)
   if (saved > 0) pendingScroll = saved
 
   await fetchTransactions()
+  syncUrl()
   nextTick(() => { setupObserver(); tryRestoreScroll() })
 })
 </script>
@@ -420,9 +462,16 @@ onMounted(async () => {
         </div>
       </div>
 
-      <!-- 加载 / 空 / 列表 -->
+      <!-- 加载 / 失败 / 空 / 列表 -->
       <div v-if="txLoading && !transactions.length">
         <div class="sheet p-4"><Skeleton variant="rows" :lines="6" /></div>
+      </div>
+
+      <div v-else-if="txError && !transactions.length" class="stack">
+        <Notice tone="danger">{{ txError }}</Notice>
+        <button type="button" class="btn btn-outline btn-sm self-start" @click="fetchTransactions()">
+          <AppIcon name="refresh" :size="13" :stroke="2.2" />重试
+        </button>
       </div>
 
       <EmptyState
@@ -438,6 +487,13 @@ onMounted(async () => {
       </EmptyState>
 
       <div v-else class="space-y-5">
+        <!-- 有内容时失败：只顶一条提示，不把已加载的流水清掉 -->
+        <Notice v-if="txError" tone="warn">
+          {{ txError }}
+          <button type="button" class="btn btn-outline btn-sm ml-2" @click="fetchTransactions(lastAppend)">
+            重试
+          </button>
+        </Notice>
         <section v-for="[date, items] in grouped" :key="date">
           <div class="day-head">
             <span class="amt">{{ formatDate(date) }}</span>
@@ -492,7 +548,9 @@ onMounted(async () => {
           正在载入更多…
         </p>
         <p v-else-if="!hasMore" class="text-center text-[0.6875rem] py-3" style="color: var(--color-ink-4)">
-          本月共 {{ txTotal }} 笔，已全部显示
+          <!-- 不能写死「本月」：看 3 月时这里也说本月（而页头写的是 3 月），
+               带筛选时「本月共 N 笔」指的其实是筛选结果 -->
+          {{ keyword || filterType ? `筛选结果共 ${txTotal} 笔，已全部显示` : '已全部显示' }}
         </p>
       </div>
     </template>

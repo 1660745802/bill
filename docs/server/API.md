@@ -69,8 +69,28 @@
 | 5002 | AI 响应格式异常 |
 | 5003 | AI 问答失败 |
 
-**框架级错误出口**（`server/src/app.ts`，不在路由里手工返回）：
+**参数校验失败（`2000`）的响应形状**：
 
+```json
+{
+  "code": 2000,
+  "data": null,
+  "message": "金额：不能小于 1",
+  "fields": [{ "path": "amount", "message": "不能小于 1" }]
+}
+```
+
+- `message` 是**可直接展示的中文**，把「哪个字段 + 为什么」拼成一句（旧实现只透传 zod 首条原文，
+  用户看到的常常是英文 `Required`）；真源 `server/src/lib/validate.ts` 的 `zodMessage()`。
+- `fields` 是同一错误的字段级明细（最多 5 条，可空数组），供前端定位到输入框；
+  schema 作者自己写了中文 `message` 时原样优先。
+
+**AI 失败（5001/5002/5003）的响应形状**：除 `code/message` 外附加 `failure_code`
+（`lib/ai-failure.ts` 的枚举，与落库的 `ai_parse_logs.failure_code` 同一套）与 `fallback`；
+`/ai/chat` 另给 `retryable`。`message` 一律是用户可读中文（`aiUserMessage()`），
+**不要把原始 `err.message` 交给用户**（会泄漏 `fetch failed`/上游状态码等内部细节）。
+
+**框架级错误出口**（`server/src/app.ts`，不在路由里手工返回）：
 - 全局 `setErrorHandler` 统一回 `{ code: <HTTP 状态码>, data: null, message }`——
   即 **`code` 等于 HTTP 状态码**。例：body JSON 解析失败 / 超限 / CORS 拒绝回 `400 / code:400`，
   未捕获异常回 `500 / code:500`（message 固定为「服务器内部错误」，不泄漏堆栈）。
@@ -147,6 +167,10 @@
 ### GET `/api/transactions`
 支持 `page` / `page_size` / `start_date` / `end_date` / `type` / `category_id` / `account_id` / `keyword` / `tag`。
 `category_id=0` 表示筛选未分类交易（`category_id IS NULL`）。
+
+- `keyword` 是**字面包含**匹配：`%` / `_` / `\` 会被转义，搜「100%」不会命中所有含「100」的备注。
+- 排序为 `date DESC, created_at DESC, id DESC`。`created_at` 只到秒，自动入账/批量导入常同秒多条，
+  无 `id` 兵底时翻页会漏行或重复。回收站列表同理（`deleted_at DESC, id DESC`）。
 
 ### GET `/api/transactions/:id`
 单条详情。
@@ -231,6 +255,11 @@
 // Response
 { "code": 0, "data": { "message": "本月总支出 ¥3,280...", "session_id": "abc-123" }, "message": "" }
 ```
+
+- **用户这条提问在调模型之前就落库**：AI 失败时只缺 assistant 那条回复，问题不会跟着丢。
+- 失败响应：`{ code: 5003, data: null, message, failure_code, retryable }`；HTTP `504`（本地超时，30s）
+  或 `502`（其余上游失败）。`message` 是**可直接展示的中文**（文案真源 `server/src/lib/ai-failure.ts` 的
+  `aiUserMessage()`），原始错误只进 `app_logs`。`retryable` 复用 parse 的重试判据（`isRetryableFailure`）。
 
 ### GET `/api/ai/sessions`
 返回对话列表。

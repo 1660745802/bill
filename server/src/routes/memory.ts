@@ -4,6 +4,7 @@
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { zodResponse } from '../lib/validate.js'
 import { authMiddleware } from '../middleware/auth.js'
 import { getDb } from '../db/index.js'
 
@@ -60,7 +61,7 @@ export async function memoryRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       throw err
     }
@@ -111,7 +112,7 @@ export async function memoryRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       throw err
     }

@@ -43,6 +43,7 @@ import { recordFiltered } from './parse-filter.js'
 import { appLog } from '../services/logger.js'
 import {
   failureCodeOf,
+  aiUserMessage,
   isRetryableFailure,
   retryAfterMsOf,
   retryDelayMs,
@@ -144,6 +145,8 @@ export interface ParseAiErrorOutcome {
   httpStatus: 502 | 504
   outcome: 'unavailable'
   rawInput: string
+  /** 用户可据此分支的机械失败类型（见 lib/ai-failure.ts），日志与响应共用 */
+  failureCode?: AiFailureCode
 }
 
 /** 模型输出不可解析/不可用：`code 5002` + 200。 */
@@ -153,6 +156,8 @@ export interface ParseParseErrorOutcome {
   outcome: 'unavailable'
   message: string
   rawInput: string
+  /** 用户可据此分支的机械失败类型（parse_format / parse_invalid） */
+  failureCode?: AiFailureCode
 }
 
 export type ParseOutcome =
@@ -697,7 +702,16 @@ export async function runParse(db: Db, args: RunParseArgs): Promise<ParseOutcome
       })
 
       const httpStatus = err.type === 'AI_TIMEOUT' ? 504 : 502
-      return { kind: 'ai_error', message: err.message, httpStatus, outcome: 'unavailable', rawInput }
+      /* 响应只发「用户可读中文 + 机械失败码」；原始 message（`fetch failed` /
+         `AI 接口错误 (503)`）已随上面 `insertParseLog` 落库，排查不受影响。 */
+      return {
+        kind: 'ai_error',
+        message: aiUserMessage(err),
+        failureCode: failureCodeOf(err) ?? undefined,
+        httpStatus,
+        outcome: 'unavailable',
+        rawInput,
+      }
     }
     if (err instanceof ParseError) {
       // Log parse error
@@ -722,7 +736,8 @@ export async function runParse(db: Db, args: RunParseArgs): Promise<ParseOutcome
         kind: 'parse_error',
         httpStatus: 200,
         outcome: 'unavailable',
-        message: 'AI 返回格式异常，请尝试手动记账',
+        message: 'AI 返回的内容没能识别成一笔账，请手动记账',
+        failureCode: failureCodeOf(err) ?? undefined,
         rawInput,
       }
     }

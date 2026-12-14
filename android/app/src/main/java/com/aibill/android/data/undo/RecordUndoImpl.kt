@@ -1,5 +1,6 @@
 package com.aibill.android.data.undo
 
+import com.aibill.android.data.local.dao.NotificationRecordDao
 import com.aibill.android.data.local.dao.PendingTransactionDao
 import com.aibill.android.data.local.entity.PendingTransactionEntity
 import com.aibill.android.domain.model.Result
@@ -20,6 +21,15 @@ import javax.inject.Singleton
  * 所以 `synced` 分支直接拿 `server_transaction_id` 去删服务端，没有「本地 pending
  * 只删本地」这一档；`synced` 之外的一律 fail-closed：两侧都不删 + 如实说明。
  *
+ * ## 撤销成功要回写通知中心（审计行）
+ *
+ * `notification_records` 里 `confirmed` 行是「已自动记录」列表的证据；不随账号数据删除
+ * （它不是流水，是审计日志）。撤销成功后必须把它置为 `ignored`，否则通知中心会继续
+ * 声称这笔已入账，用户在那里看不到任何可纠错的入口。因此这里在**服务端删除成功**
+ * （[UndoOutcome.Undone]）之后、本地缓存行删除之前调用
+ * [NotificationRecordDao.markUndoneByClientId]；失败分支一律不动，避免「撤销没成功却
+ * 先把审计行抹掉」。这个回写是尽力而为的补充：它抛错不该把已完成的撤销反报成失败。
+ *
  * 收口前这套判据写在 `AutoRecordActionReceiver.handleUndo`（`internal suspend fun`）里，
  * 为的是让测试绕开 `Hilt_AutoRecordActionReceiver.onReceive` / `goAsync()` 的 `inject()`——
  * 那道门禁要求 Application 是 `@HiltAndroidApp`，本工程的 Robolectric 给不出
@@ -35,6 +45,7 @@ import javax.inject.Singleton
 @Singleton
 class RecordUndoImpl @Inject constructor(
     private val pendingTransactionDao: PendingTransactionDao,
+    private val notificationRecordDao: NotificationRecordDao,
     private val transactionRepository: TransactionRepository,
     private val appLogger: AppLogger,
 ) : RecordUndo {
@@ -75,6 +86,7 @@ class RecordUndoImpl @Inject constructor(
 
         return if (transactionRepository.deleteTransaction(serverId) is Result.Success) {
             pendingTransactionDao.deleteByClientId(clientId)
+            markNotificationRecordUndone(clientId)
             appLogger.info(
                 LOG_TAG,
                 "Undo: 已删除服务端记录 serverId=$serverId clientId=$clientId",
@@ -83,6 +95,24 @@ class RecordUndoImpl @Inject constructor(
         } else {
             appLogger.warn(LOG_TAG, "Undo: 服务端删除失败 serverId=$serverId")
             UndoOutcome.ServerStillHasIt
+        }
+    }
+
+    /**
+     * 把通知中心里这笔「已自动记录」置为 `ignored`（见类 KDoc 的审计行说明）。
+     *
+     * 仅撤销成功后调用；[NotificationRecordDao.markUndoneByClientId] 只动 `confirmed`
+     * 行，所以重复撤销、或用户早已忽略/恢复过的行都不会被误改。数据库异常不改变撤销结果：
+     * 服务端那笔已经删了，回写失败只留一条审计行显示不准确（下次同步/清理会收敛）。
+     */
+    private suspend fun markNotificationRecordUndone(clientId: String) {
+        try {
+            val updated = notificationRecordDao.markUndoneByClientId(clientId)
+            appLogger.info(LOG_TAG, "Undo: 通知中心审计行回写 clientId=$clientId rows=$updated")
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (e: Exception) {
+            appLogger.warn(LOG_TAG, "Undo: 审计行回写失败 clientId=$clientId:${e.message}")
         }
     }
 

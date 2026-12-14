@@ -65,7 +65,7 @@ class NotificationMonitorService : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
-        NotificationHelper.createNotificationChannel(this)
+        NotificationHelper.createNotificationChannels(this)
 
         val entryPoint = EntryPointAccessors.fromApplication(applicationContext, NlsEntryPoint::class.java)
         ingress = entryPoint.captureIngress()

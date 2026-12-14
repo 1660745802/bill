@@ -88,7 +88,12 @@ api.interceptors.response.use(
       sessionStorage.removeItem(QUICK_DRAFT_KEY)
       const currentPath = window.location.pathname
       if (currentPath !== '/login' && currentPath !== '/register') {
-        window.location.replace('/login')
+        /* 带上「你刚才在哪一屏」：401 多发生在用着用着的时候（token 过期），
+           过去整页跳 /login 后登录只能回首页，正在看的那屏（账本筛选、某个月）
+           得自己重新找一遍。路径 + query 都带上，登录后原路返回。 */
+        const back = `${window.location.pathname}${window.location.search}`
+        const next = back && back !== '/' ? `?next=${encodeURIComponent(back)}` : ''
+        window.location.replace(`/login${next}`)
       }
     } else if (!error.config?.skipErrorToast) {
       useToast().error(friendlyMessage(error))

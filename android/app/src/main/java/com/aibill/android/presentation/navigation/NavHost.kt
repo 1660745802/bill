@@ -206,6 +206,8 @@ fun AiBillNavHost(
                 NotificationCenterScreen(
                     onBack = { navController.popBackStack() },
                     onNavigateToPermissionGuide = { navController.navigateToPermissionGuide() },
+                    // 复用既有详情路由（Route.TransactionDetail(id)），不新建页面
+                    onNavigateToTransactionDetail = { id -> navController.navigateToDetail(id) },
                 )
             }
             composable<Route.Settings> {

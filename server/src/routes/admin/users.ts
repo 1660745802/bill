@@ -4,6 +4,7 @@
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { zodResponse } from '../../lib/validate.js'
 import { getDb } from '../../db/index.js'
 import { adminResetPassword, newPasswordSchema } from '../../services/auth.service.js'
 import { appLog } from '../../services/logger.js'
@@ -61,7 +62,7 @@ export async function adminUserRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       throw err
     }
@@ -165,7 +166,7 @@ export async function adminUserRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       throw err
     }

@@ -67,6 +67,9 @@ class UserPreferences @Inject constructor(
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HIDE_FROM_RECENTS = booleanPreferencesKey("hide_from_recents")
         val NOTIFICATION_PRIVACY = booleanPreferencesKey("notification_privacy")
+
+        /** 是否已主动请求过 POST_NOTIFICATIONS（设备级；拒绝后不再弹） */
+        val NOTIFICATION_PERMISSION_ASKED = booleanPreferencesKey("notification_permission_asked")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val QUICK_ENTRY_ENABLED = booleanPreferencesKey("quick_entry_enabled")
         val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
@@ -148,6 +151,20 @@ class UserPreferences @Inject constructor(
 
     suspend fun setNotificationPrivacy(enabled: Boolean) {
         dataStore.edit { it[Keys.NOTIFICATION_PRIVACY] = enabled }
+    }
+
+    // --- 通知权限（Android 13+ POST_NOTIFICATIONS） ---
+    /**
+     * 是否已经主动请求过一次通知权限。**设备级**，与账号无关。
+     *
+     * 只用于「首次进入首页/登录成功请求一次」：用户拒绝后置 true，不再骚扰；
+     * 之后想开只能去系统设置（设置页有入口）。
+     */
+    val notificationPermissionAsked: Flow<Boolean> =
+        dataStore.data.map { it[Keys.NOTIFICATION_PERMISSION_ASKED] ?: false }
+
+    suspend fun setNotificationPermissionAsked() {
+        dataStore.edit { it[Keys.NOTIFICATION_PERMISSION_ASKED] = true }
     }
 
     // --- AI Parse ---

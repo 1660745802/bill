@@ -20,13 +20,11 @@ import com.aibill.android.service.NotificationActionReceiver
  * 通知弹窗辅助工具
  * 用于展示自动记账确认通知（Heads-up 样式）
  * 支持通知隐私模式（金额显示为 ¥***）
+ *
+ * 渠道 id / 重要性统一在 [NotificationChannelKind] 定义；本类只负责创建渠道与选渠道。
  */
 object NotificationHelper {
 
-    private const val CHANNEL_ID = "aibill_auto_record"
-    private const val CHANNEL_NAME = "自动记账"
-
-    /** 「无障碍已断开」提醒的固定通知 id（与 NLS 断连提醒的 -1 区分）。 */
     private const val A11Y_DISCONNECTED_NOTIFICATION_ID = -2
 
     /**
@@ -38,31 +36,41 @@ object NotificationHelper {
     private const val NLS_DISCONNECTED_NOTIFICATION_ID = -1
 
     /**
-     * 创建通知渠道（Android O+）
-     * IMPORTANCE_HIGH 确保 Heads-up 弹出
+     * 创建三个通知渠道（Android O+）。
+     *
+     * 重复调用安全（`createNotificationChannel` 幂等）。**重要性只在首次创建时生效**：
+     * 已存在的渠道只更新名称/描述，所以调高/调低重要性必须换新 id（见 [NotificationChannelKind]）。
      */
-    fun createNotificationChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .build()
+    fun createNotificationChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
 
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        NotificationChannelKind.entries.forEach { kind ->
+            val high = kind.level == NotificationChannelKind.Level.HIGH
             val channel = NotificationChannel(
-                CHANNEL_ID,
-                CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_HIGH
+                kind.id,
+                kind.title,
+                if (high) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "检测到支付通知时弹出确认"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 200, 100, 200)
+                description = kind.description
                 setShowBadge(true)
-                setSound(soundUri, audioAttributes)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                if (high) {
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 200, 100, 200)
+                    setSound(soundUri, audioAttributes)
+                } else {
+                    // 回执是结果告知：无声、无震动，不打断当前操作
+                    enableVibration(false)
+                    setSound(null, null)
+                }
             }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
-                as NotificationManager
             manager.createNotificationChannel(channel)
         }
     }
@@ -99,7 +107,7 @@ object NotificationHelper {
         privacyMode: Boolean = false,
         type: String = "expense",
     ) {
-        createNotificationChannel(context)
+        createNotificationChannels(context)
 
         val notificationId = recordId.toInt()
         val amountDisplay = formatAmount(amount, privacyMode)
@@ -155,7 +163,7 @@ object NotificationHelper {
             }
         }
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, NotificationChannelKind.PENDING_CONFIRM.id)
             .setSmallIcon(R.drawable.ic_notification)
             // PR #38：隐私模式标题完全泛化，不区分支出/收入、不暴露来源
             .setContentTitle(
@@ -253,7 +261,7 @@ object NotificationHelper {
      * 当心跳检测发现通知监听服务被系统杀死时调用
      */
     fun showNlsDisconnectedNotification(context: Context) {
-        createNotificationChannel(context)
+        createNotificationChannels(context)
 
         val intent = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         val pendingIntent = PendingIntent.getActivity(
@@ -261,7 +269,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, NotificationChannelKind.SERVICE_ALERT.id)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("⚠️ 自动记账已断开")
             .setContentText("通知监听服务被系统关闭，点击前往设置重新开启")
@@ -292,7 +300,7 @@ object NotificationHelper {
      *   开关已开的情况下说「重新开启」，用户会以为不用做任何事。
      */
     fun showA11yDisconnectedNotification(context: Context, connected: Boolean = false) {
-        createNotificationChannel(context)
+        createNotificationChannels(context)
 
         val intent = Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
         val pendingIntent = PendingIntent.getActivity(
@@ -300,7 +308,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, NotificationChannelKind.SERVICE_ALERT.id)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("⚠️ 无障碍记账已断开")
             .setContentText(
@@ -330,11 +338,15 @@ object NotificationHelper {
      *
      * - 标题："已记账 · {来源}"
      * - 内容："¥{金额} · {分类} · {描述}"
+     * - **隐私模式**：金额与描述/来源隐去，但**分类名保留**——隐私模式要防的是
+     *   锁屏被看到“花了多少、买了什么”，不是“这类花销记成了什么”；分类不可隐藏，
+     *   否则用户无法从通知判断这笔是否记对
      * - **不自动消失**（c85d48d 决策：自动消失会在用户看到前蒸发，
      *   一律保留至用户划掉或点击处理）
      * - 点击通知本体 = 查看流水
      *
      * @param clientId     交易的 clientId，用于撤销时定位记录
+     * @param categoryName 已入账的分类名（可能为 null：AI 未给分类、或轻量回执无上下文）
      * @param autoDismissMs 非 null **且无 Action** 时，指定毫秒数后自动收起
      *   （轻反馈场景用）；带 Action 的通知始终保留，撤销窗口不缩水
      */
@@ -343,17 +355,18 @@ object NotificationHelper {
         recordId: Long,
         amount: Int,
         description: String?,
+        categoryName: String? = null,
         source: String,
         privacyMode: Boolean = false,
         autoDismissMs: Long? = null,
         clientId: String? = null,
     ) {
-        createNotificationChannel(context)
+        createNotificationChannels(context)
 
         val notificationId = recordId.toInt()
         val amountDisplay = formatAmount(amount, privacyMode)
-        val descDisplay = if (privacyMode) "***" else (description ?: source)
         val sourceDisplay = if (privacyMode) "***" else source
+        val categoryDisplay = categoryName?.takeIf { it.isNotBlank() }
 
         // 判断是否为带 Action 的完整通知（有 clientId）还是轻反馈通知
         val hasActions = clientId != null
@@ -364,11 +377,12 @@ object NotificationHelper {
         } else {
             "已自动记录"
         }
-        val contentText = if (privacyMode) {
-            "有一笔新记录"
-        } else {
-            "$amountDisplay · $descDisplay"
-        }
+        val contentText = buildList {
+            // 隐私模式：金额、描述、来源全部不出现；只留分类
+            if (!privacyMode) add(amountDisplay)
+            categoryDisplay?.let { add(it) }
+            if (!privacyMode) add(description ?: sourceDisplay)
+        }.joinToString(" · ").ifBlank { "有一笔新记录" }
 
         // 点击通知 → 打开流水页
         val viewIntent = Intent(context, MainActivity::class.java).apply {
@@ -382,7 +396,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, NotificationChannelKind.AUTO_RECORD_RECEIPT.id)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(contentText)
@@ -394,10 +408,9 @@ object NotificationHelper {
             )
 
         if (hasActions) {
-            // Heads-up style with actions
-            // 不设 setTimeoutAfter：Heads-up 由系统自动收起到通知栏，
-            // 但通知本身保留，用户可稍后撤销/查看，不会"还没看就没了"
-            builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+            // 回执走上 `AUTO_RECORD_RECEIPT` 渠道（IMPORTANCE_LOW）：不响铃、不震动、不 Heads-up。
+            // 这里的 setPriority 只对 API < 26 有意义（minSdk=26，实际不生效），保留是为了语义完整。
+            builder.setPriority(NotificationCompat.PRIORITY_DEFAULT)
 
             // 撤销 Action
             val undoIntent = Intent(context, AutoRecordActionReceiver::class.java).apply {

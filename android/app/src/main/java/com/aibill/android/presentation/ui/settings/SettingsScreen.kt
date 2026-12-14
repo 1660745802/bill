@@ -64,6 +64,7 @@ import com.aibill.android.presentation.theme.AppTextButton
 import com.aibill.android.presentation.theme.PrimaryButton
 import com.aibill.android.presentation.theme.Tokens
 import com.aibill.android.presentation.theme.semantic
+import com.aibill.android.util.BatteryOptimizationHelper
 
 /**
  * 设置页。**重设计**：
@@ -140,6 +141,18 @@ fun SettingsScreen(
                     granted = uiState.notificationListenerGranted,
                     onNavigate = onNavigateToPermissionGuide,
                 )
+                // 系统通知权限 ≠ 通知监听权限：前者关了，监听再正常也发不出提醒。
+                // 只在未开启时出现（开启时这一行是噪声），点击直达应用通知设置。
+                if (!uiState.notificationsEnabled) {
+                    GroupedDivider()
+                    GroupedRow(
+                        title = "通知权限未开启",
+                        subtitle = "自动记账的提醒不会出现在通知栏，点击去系统设置开启",
+                        icon = Icons.Default.NotificationsActive,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        onClick = { BatteryOptimizationHelper.openAppNotificationSettings(context) },
+                    )
+                }
                 GroupedDivider()
                 SwitchRow(
                     icon = Icons.Default.NotificationsActive,
@@ -182,7 +195,8 @@ fun SettingsScreen(
                 SwitchRow(
                     icon = Icons.Default.VisibilityOff,
                     title = "通知金额遮罩",
-                    subtitle = "通知中金额显示为 ¥***",
+                    // 只遮金额，不遮分类：分类不改就分不清「记成了什么」，也谈不上纠错
+                    subtitle = "通知中金额显示为 ¥***，分类仍保留",
                     checked = notificationPrivacy,
                     onCheckedChange = { viewModel.onNotificationPrivacyChanged(it) },
                 )

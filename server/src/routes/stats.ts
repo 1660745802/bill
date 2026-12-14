@@ -11,6 +11,7 @@
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { zodResponse } from '../lib/validate.js'
 import { authMiddleware } from '../middleware/auth.js'
 import { getDb } from '../db/index.js'
 import { chatCompletion, AiError } from '../ai/client.js'
@@ -111,7 +112,7 @@ export async function statsRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       if (err instanceof AiError) {
         reply.code(502)

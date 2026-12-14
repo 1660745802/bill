@@ -1,6 +1,7 @@
 package com.aibill.android.presentation.ui.home
 
 import app.cash.turbine.test
+import com.aibill.android.data.local.datastore.UserPreferences
 import com.aibill.android.data.notification.AutomationHealthSource
 import com.aibill.android.domain.model.Result
 import com.aibill.android.domain.notification.AutomationHealth
@@ -67,6 +68,7 @@ class HomeViewModelTest {
     private lateinit var reviewQueue: ReviewQueue
     private lateinit var widgetSyncScheduler: WidgetSyncScheduler
     private lateinit var automationHealthSource: AutomationHealthSource
+    private lateinit var userPreferences: UserPreferences
     private lateinit var viewModel: HomeViewModel
 
     @BeforeEach
@@ -100,6 +102,10 @@ class HomeViewModelTest {
         // init → observePendingNotifications()：通知中心入口计数
         every { reviewQueue.observePendingCount() } returns flowOf(3)
 
+        // init → maybeRequestNotificationPermission()：已有「已问过」标记，不打扰本用例
+        userPreferences = mockk(relaxed = true)
+        every { userPreferences.notificationPermissionAsked } returns flowOf(true)
+
         viewModel = HomeViewModel(
             transactionRepository = transactionRepository,
             categoryRepository = categoryRepository,
@@ -108,6 +114,7 @@ class HomeViewModelTest {
             reviewQueue = reviewQueue,
             widgetSyncScheduler = widgetSyncScheduler,
             automationHealthSource = automationHealthSource,
+            userPreferences = userPreferences,
         )
     }
 

@@ -53,6 +53,17 @@ interface NotificationRecordDao {
     @Query("UPDATE notification_records SET status = :status, linked_client_id = COALESCE(:clientId, linked_client_id) WHERE id = :id AND (status != 'confirmed' OR :status = 'confirmed')")
     suspend fun updateStatus(id: Long, status: String, clientId: String? = null)
 
+    /**
+     * 撤销自动入账后的审计回写：把该 `clientId` 对应的「已确认」行置为 `ignored`。
+     *
+     * 只动 `confirmed`（撤销成功后该笔流水已不存在，不能让它继续显示为「已自动记录」）；
+     * 幂等：撤销重试 / 迟到调用不会影响已经被用户忽略或恢复过的行。
+     *
+     * @return 实际更新的行数（0 = 没有可回写的已确认行，如通知中心已被清理）
+     */
+    @Query("UPDATE notification_records SET status = 'ignored' WHERE linked_client_id = :clientId AND status = 'confirmed'")
+    suspend fun markUndoneByClientId(clientId: String): Int
+
     @Query("SELECT * FROM notification_records WHERE id = :id LIMIT 1")
     suspend fun findById(id: Long): NotificationRecordEntity?
 

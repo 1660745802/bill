@@ -15,6 +15,7 @@
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { zodResponse } from '../lib/validate.js'
 import { authMiddleware } from '../middleware/auth.js'
 import { getDb } from '../db/index.js'
 import { normalizeCode, currencyOf, marketOfCode } from '../lib/quotes.js'
@@ -336,7 +337,7 @@ export async function investmentRoutes(app: FastifyInstance): Promise<void> {
     const body = createSchema.safeParse(request.body)
     if (!body.success) {
       reply.code(400)
-      return { code: 2000, data: null, message: body.error.errors[0]!.message }
+      return { code: 2000, data: null, ...zodResponse(body.error) }
     }
     const db = getDb()
     const userId = request.user!.userId
@@ -408,7 +409,7 @@ export async function investmentRoutes(app: FastifyInstance): Promise<void> {
     const body = updateSchema.safeParse(request.body)
     if (!body.success) {
       reply.code(400)
-      return { code: 2000, data: null, message: body.error.errors[0]!.message }
+      return { code: 2000, data: null, ...zodResponse(body.error) }
     }
     const db = getDb()
     const userId = request.user!.userId

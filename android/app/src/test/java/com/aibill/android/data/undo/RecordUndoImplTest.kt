@@ -1,5 +1,6 @@
 package com.aibill.android.data.undo
 
+import com.aibill.android.data.local.dao.NotificationRecordDao
 import com.aibill.android.data.local.dao.PendingTransactionDao
 import com.aibill.android.data.local.entity.PendingTransactionEntity
 import com.aibill.android.domain.model.Result
@@ -87,6 +88,7 @@ import org.junit.jupiter.api.Test
 class RecordUndoImplTest {
 
     private lateinit var pendingTransactionDao: PendingTransactionDao
+    private lateinit var notificationRecordDao: NotificationRecordDao
     private lateinit var transactionRepository: TransactionRepository
     private lateinit var appLogger: AppLogger
     private lateinit var undo: RecordUndoImpl
@@ -108,11 +110,13 @@ class RecordUndoImplTest {
     @BeforeEach
     fun setUp() {
         pendingTransactionDao = mockk(relaxed = true)
+        notificationRecordDao = mockk(relaxed = true)
         transactionRepository = mockk(relaxed = true)
         appLogger = mockk(relaxed = true)
 
         undo = RecordUndoImpl(
             pendingTransactionDao = pendingTransactionDao,
+            notificationRecordDao = notificationRecordDao,
             transactionRepository = transactionRepository,
             appLogger = appLogger,
         )
@@ -204,6 +208,9 @@ class RecordUndoImplTest {
             val outcome = undo.undo(clientId)
 
             coVerify(exactly = 1) { transactionRepository.deleteTransaction(serverId) }
+            // 审计行回写：否则通知中心「已自动记录」会继续声称这笔已入账。
+            // 顺序：服务端删成功之后才回写（失败分支见下一个用例）。
+            coVerify(exactly = 1) { notificationRecordDao.markUndoneByClientId(clientId) }
             // 顺序不变量：服务端删成功才敢删本地；反过来会把账变成两处都查不到。
             coVerifyOrder {
                 transactionRepository.deleteTransaction(serverId)
@@ -236,7 +243,25 @@ class RecordUndoImplTest {
             // 服务端**确有**这笔 ⇒ 必须把处置入口指出来（防「一刀切改保守」也是信息丢失）
             assertTrue(outcome.userMessage.contains("流水页"))
             assertNotClaimedUndone(outcome)
+            // 撤销没成功：审计行不得被抹掉，否则通知中心会「凭空少一条」
+            coVerify(exactly = 0) { notificationRecordDao.markUndoneByClientId(any()) }
         }
+    }
+
+    @Test
+    fun `synced with serverId - audit write back failure does not undo the successful undo`() = runTest {
+        coEvery { pendingTransactionDao.findByClientId(clientId) } returns
+            localEntity("synced", serverTransactionId = serverId)
+        coEvery { transactionRepository.deleteTransaction(serverId) } returns Result.Success(Unit)
+        coEvery { notificationRecordDao.markUndoneByClientId(clientId) } throws
+            IllegalStateException("db closed")
+
+        val outcome = undo.undo(clientId)
+
+        // 服务端那笔已经删了：回写失败只能让审计行显示不准确，不能把已完成的撤销反报成失败
+        assertEquals(UndoOutcome.Undone, outcome)
+        assertEquals(MSG_UNDONE, outcome.userMessage)
+        coVerify(exactly = 1) { pendingTransactionDao.deleteByClientId(clientId) }
     }
 
     @Test

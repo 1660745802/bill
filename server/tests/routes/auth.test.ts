@@ -161,7 +161,7 @@ describe('Auth Routes', () => {
           method: 'POST', url: '/api/auth/register', payload: { username, password, invite_code: code },
         })
         expect(res.statusCode).toBe(400)
-        expect(res.json()).toEqual(error)
+        expect(res.json()).toMatchObject(error)
         // 服务直接调用也不能绕过字节边界。
         expect(() => register({ username, password, invite_code: code })).toThrow(/72字节/)
         expect(getDb().prepare('SELECT id FROM users WHERE username = ?').get(username)).toBeUndefined()
@@ -192,7 +192,7 @@ describe('Auth Routes', () => {
             payload: { old_password: 'test123456', new_password },
           })
           expect(res.statusCode).toBe(400)
-          expect(res.json()).toEqual(error)
+          expect(res.json()).toMatchObject(error)
           expect(row()).toEqual(before)
         }
         expect(() => changePassword(user.id, 'test123456', new_password)).toThrow(/72字节/)

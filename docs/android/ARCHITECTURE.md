@@ -156,6 +156,21 @@ L4 路由 NotificationProcessor（协调者）
 （`ignored → parsed` **纯状态回滚，无入账副作用**）；刚忽略时另给一次 Snackbar 撤销。
 角标只数可审的 `parsed`（历史 `raw` 仍展示与忽略，但不可审、不计入角标）。
 
+**撤销自动入账会回写通知中心**：`RecordUndoImpl` 在服务端删除成功后，按 `linked_client_id`
+把对应 `confirmed` 审计行置为 `ignored`（`NotificationRecordDao.markUndoneByClientId`，只动
+`confirmed`、幂等；失败分支不碰、回写异常不改变撤销结果）。因此撤销后该笔出现在「已忽略」区，
+不再算「已自动记录」；在那里「恢复」只是回到待审池，不会复活已被删掉的流水。
+「已自动记录」行可点：经 `ReviewQueue.findLinkedTransactionId` 跳到既有交易详情路由，找不到关联
+流水（已删除 / 老行无 `linked_client_id`）给 Toast；行内「改分类」复用详情页的分类选择行。
+空列表也渲染监听健康卡，服务断开时空状态文案改为引导「去修复」。
+
+**通知渠道**（`util/NotificationChannels.kt` 集中定义 id）：待确认 `aibill_pending_confirm_v2`（HIGH，
+响铃/震动）、自动入账回执 `aibill_receipt_v2`（LOW，无声无震）、服务异常 `aibill_service_alert_v2`（HIGH）。
+Android 8+ 渠道创建后重要性不可改，所以拆分只能换新 id，旧渠道 `aibill_auto_record` 不再使用也不删除。
+回执带分类名；隐私模式隐藏金额、描述与来源但**保留分类**。Android 13+ 的 `POST_NOTIFICATIONS`
+只在首次进入首页时请求一次（`UserPreferences.notificationPermissionAsked`），被拒后不再弹，
+设置页在通知被关闭时出现「通知权限未开启」入口直达系统应用通知设置。
+
 **核心循环的 4 个策略 module**（interface 在 `domain/notification/`、实现在 `data/notification/`；
 `NotificationProcessor` 只负责按上面的顺序接线并路由）：
 

@@ -3,6 +3,7 @@
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { zodResponse } from '../lib/validate.js'
 import {
   register,
   login,
@@ -45,7 +46,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         if (err instanceof z.ZodError) {
           reply.code(400)
-          return { code: 2000, data: null, message: err.errors[0].message }
+          return { code: 2000, data: null, ...zodResponse(err) }
         }
         if (err instanceof AppError) {
           reply.code(400)
@@ -69,7 +70,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         if (err instanceof z.ZodError) {
           reply.code(400)
-          return { code: 2000, data: null, message: err.errors[0].message }
+          return { code: 2000, data: null, ...zodResponse(err) }
         }
         if (err instanceof AppError) {
           appLog('warn', 'auth', `登录失败: ${(request.body as any)?.username || '?'}`, { reason: err.message })
@@ -121,7 +122,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         if (err instanceof z.ZodError) {
           reply.code(400)
-          return { code: 2000, data: null, message: err.errors[0].message }
+          return { code: 2000, data: null, ...zodResponse(err) }
         }
         throw err
       }

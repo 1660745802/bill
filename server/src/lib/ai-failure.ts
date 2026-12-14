@@ -96,6 +96,50 @@ export function failureCodeOf(err: unknown): AiFailureCode | null {
 }
 
 /**
+ * 失败类型 → **用户可读的中文**（唯一一处）。
+ *
+ * 为什么不能直接把 `err.message` 交给用户：底层文案是给日志看的
+ * （`AI 网络错误: fetch failed` / `ECONNREFUSED` / `AI 接口错误 (503)`），
+ * 用户既读不懂，也泄漏内部细节（ARCHITECTURE §5.2）。而「Key 没配」「超时」
+ * 「上游 5xx」需要的**下一步动作完全不同**——前者去设置页，后者重试或手动记账。
+ * 所以：日志照旧记原始 message，响应只发这里的文案 + `failure_code`。
+ */
+export function aiUserMessage(err: unknown): string {
+  const e = (err ?? {}) as ErrorLike
+  const code = failureCodeOf(err)
+  switch (code) {
+    case 'AI_KEY_MISSING':
+      return 'AI 还没配置好：请在设置里填写 API Key'
+    case 'AI_KEY_INVALID':
+      return 'AI 的 API Key 无效或已过期，请在设置里更新'
+    case 'AI_RATE_LIMIT':
+      return 'AI 请求太频繁，稍等一会儿再试'
+    case 'AI_TIMEOUT':
+      return 'AI 响应超时，这次没记上；可以重试或手动记账'
+    case 'AI_NETWORK_ERROR':
+      return '连不上 AI 服务，请检查网络和接口地址后重试'
+    case 'AI_EMPTY_RESPONSE':
+      return 'AI 没有返回内容，请重试'
+    case 'AI_API_ERROR': {
+      const status = typeof e.status === 'number' ? e.status : 0
+      if (status === 402) return 'AI 账户余额不足，请到服务商充值后重试'
+      if (status >= 500) return `AI 服务暂时不可用（上游 ${status}），稍后重试或手动记账`
+      if (status >= 400) return `AI 服务拒绝了这次请求（上游 ${status}），请检查模型与参数`
+      return 'AI 服务出错了，请重试或手动记账'
+    }
+    case 'parse_format':
+    case 'parse_invalid':
+      return '没能从这段内容里认出一笔账，请手动记账'
+    case 'input_empty':
+      return '请先输入要记的内容'
+    case 'input_too_long':
+      return '内容太长，请精简后再试'
+    default:
+      return 'AI 暂时不可用，请重试或手动记账'
+  }
+}
+
+/**
  * 该失败**值不值得重试**（重试无意义或有害的一律 false）
  *
  * - `AI_TIMEOUT` / `AI_NETWORK_ERROR` / `AI_EMPTY_RESPONSE`：典型的瞬时故障 ✓

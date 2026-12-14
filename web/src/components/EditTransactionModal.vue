@@ -41,6 +41,28 @@ onMounted(async () => {
   } catch { /* ignore */ }
 })
 
+/* ── 「有修改没保存」的拦截 ──────────────────────────────
+   点蒙层、按 Esc、点取消都会直接关掉弹窗：改了一半的分类/金额就这么没了，
+   而且弹窗一关，用户连「刚才改到哪」都想不起来。所以先拍一份快照，
+   关闭时比对，有差异才问一句。
+   快照必须在数据「已经填进表单之后」拍，否则一打开就是脏的。
+   ⚠️ 声明必须在下面那个 `immediate: true` 的 watch 之前：immediate 会在
+   setup 期间同步执行，晚声明的 `const` 还在 TDZ 里，直接报错。 */
+function snapshotForm(): string {
+  return JSON.stringify({
+    type: type.value,
+    amount: amount.value,
+    description: description.value,
+    date: date.value,
+    categoryId: categoryId.value,
+    accountId: accountId.value,
+    targetAccountId: targetAccountId.value,
+    tags: tags.value,
+  })
+}
+const baseline = ref('')
+const dirty = computed(() => baseline.value !== '' && baseline.value !== snapshotForm())
+
 watch(() => props.transaction, (tx) => {
   if (!tx) return
   type.value = tx.type as 'expense' | 'income' | 'transfer'
@@ -52,7 +74,23 @@ watch(() => props.transaction, (tx) => {
   targetAccountId.value = tx.target_account_id
   error.value = ''
   try { tags.value = tx.tags ? JSON.parse(tx.tags) : [] } catch { tags.value = [] }
+  baseline.value = snapshotForm()
 }, { immediate: true })
+
+/** 所有关窗路径（蒙层/Esc/取消）都走这里：有未保存改动时先确认 */
+async function requestClose() {
+  if (saving.value || deleting.value) return
+  if (dirty.value) {
+    const ok = await confirm({
+      title: '放弃未保存的修改？',
+      body: '这笔记录的改动还没有保存，关闭后会丢失。',
+      confirmText: '放弃修改',
+      danger: true,
+    })
+    if (!ok) return
+  }
+  emit('close')
+}
 
 const filteredCategories = computed(() => categories.value.filter((c: any) => c.type === type.value))
 const amountCents = computed(() => Math.round((parseFloat(amount.value) || 0) * 100))
@@ -137,7 +175,7 @@ async function handleDelete() {
     size="md"
     :footer="true"
     :dismissible="!saving && !deleting"
-    @close="emit('close')"
+    @close="requestClose"
   >
     <form class="space-y-3" @submit.prevent="handleSave">
       <div class="flex gap-1.5" role="group" aria-label="交易类型">
@@ -233,7 +271,7 @@ async function handleDelete() {
           <AppIcon name="trash" :size="15" />
           <span class="hidden sm:inline">{{ deleting ? '删除中…' : '删除' }}</span>
         </button>
-        <button class="btn btn-outline flex-1" :disabled="saving || deleting" @click="emit('close')">取消</button>
+        <button class="btn btn-outline flex-1" :disabled="saving || deleting" @click="requestClose">取消</button>
         <button class="btn btn-primary flex-[2]" :disabled="saving || deleting" @click="handleSave">
           {{ saving ? '保存中…' : '保存修改' }}
         </button>

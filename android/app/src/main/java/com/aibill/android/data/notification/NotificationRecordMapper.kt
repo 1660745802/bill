@@ -17,5 +17,6 @@ fun NotificationRecordEntity.toDomain(): NotificationRecord = NotificationRecord
     parsedType = parsedType,
     parsedDescription = parsedDescription,
     status = status,
+    linkedClientId = linkedClientId,
     receivedAt = receivedAt,
 )

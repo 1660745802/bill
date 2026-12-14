@@ -48,8 +48,16 @@ data class NotificationRecordEntity(
     @ColumnInfo(name = "parsed_description")
     val parsedDescription: String? = null,
 
+    /**
+     * raw / parsed / confirmed / ignored。
+     *
+     * `ignored` 有两种来源：用户主动忽略，以及**撤销自动入账后的回写**
+     * （[com.aibill.android.data.undo.RecordUndoImpl] 按 `linked_client_id` 置位）。
+     * 两者都不入账；区别只在语义——撤销后这笔流水已删除，「恢复」是把它放回待审池
+     * （用户可以重新确认，撤销点错了也不会漏账），不是把原流水找回来。
+     */
     @ColumnInfo(name = "status")
-    val status: String = "raw", // raw / parsed / confirmed / ignored
+    val status: String = "raw",
 
     @ColumnInfo(name = "linked_client_id")
     val linkedClientId: String? = null,

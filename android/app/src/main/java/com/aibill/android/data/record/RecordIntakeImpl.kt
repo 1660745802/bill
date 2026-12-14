@@ -5,6 +5,7 @@ import com.aibill.android.data.local.dao.NotificationRecordDao
 import com.aibill.android.data.local.entity.NotificationRecordEntity
 import com.aibill.android.data.ownership.CaptureSession
 import com.aibill.android.domain.repository.AccountRepository
+import com.aibill.android.domain.repository.CategoryRepository
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.aibill.android.data.local.entity.PendingTransactionEntity
@@ -69,6 +70,7 @@ class RecordIntakeImpl @Inject constructor(
     private val ruleSource: NotificationRuleSource,
     private val notificationRecordDao: NotificationRecordDao,
     private val accountRepository: AccountRepository,
+    private val categoryRepository: CategoryRepository,
     private val captureSession: CaptureSession,
 ) : RecordIntake {
 
@@ -183,11 +185,16 @@ class RecordIntakeImpl @Inject constructor(
             // 用户点「撤销」会撤销错账。宁可这一笔没有回执。
             Timber.e("AI 自动入账未拿到审计记录 id，跳过回执 clientId=%s", clientId)
         } else {
+            // 回执带分类名：隐私模式下金额隐藏但分类保留，用户才能判断这笔是否记对。
+            // AI 候选已带名字时直接用；否则按 categoryId 查本地分类表（不联网）。
+            val categoryName = intent.categoryName?.takeIf { it.isNotBlank() }
+                ?: intent.categoryId?.let { categoryRepository.getCategoryName(it) }
             NotificationHelper.showAutoRecordedNotification(
                 context = context,
                 recordId = recordId,
                 amount = intent.amount,
                 description = intent.description,
+                categoryName = categoryName,
                 source = sourceDetail,
                 privacyMode = userPreferences.notificationPrivacy.first(),
                 clientId = clientId,
@@ -261,6 +268,7 @@ class RecordIntakeImpl @Inject constructor(
             recordId = intent.recordId + CONFIRM_RECEIPT_ID_OFFSET,
             amount = booked.amount,
             description = booked.description,
+            categoryName = booked.categoryName,
             source = sourceDetail,
             privacyMode = false,
         )

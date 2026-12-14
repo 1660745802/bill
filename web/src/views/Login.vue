@@ -1,11 +1,22 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import Notice from '@/components/ui/Notice.vue'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
+
+/**
+ * 登录后回哪里：`?next=` 由 api 拦截器在 401 时写下（也用于邀请/分享链接）。
+ * 只接受站内路径（`/` 开头且不是 `//`）——外部地址会被当成钓鱼跳板。
+ */
+function nextPath(): string {
+  const raw = route.query.next
+  const p = typeof raw === 'string' ? raw : ''
+  return p.startsWith('/') && !p.startsWith('//') ? p : '/'
+}
 
 const username = ref('')
 const password = ref('')
@@ -22,7 +33,7 @@ async function handleLogin() {
   loading.value = true
   try {
     await auth.login(username.value, password.value)
-    router.push('/')
+    router.push(nextPath())
   } catch (e: any) {
     error.value = e.message || '登录失败'
   } finally {

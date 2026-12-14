@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aibill.android.domain.model.NotificationRecord
+import com.aibill.android.domain.model.Category
 import com.aibill.android.domain.model.TransactionType
 import com.aibill.android.util.NotificationSourceMapping
 import com.aibill.android.presentation.components.AppTopBar
@@ -68,6 +70,7 @@ import com.aibill.android.presentation.theme.AppTextButton
 import com.aibill.android.presentation.theme.PrimaryButton
 import com.aibill.android.presentation.theme.Tokens
 import com.aibill.android.presentation.theme.semantic
+import com.aibill.android.presentation.ui.transactions.components.DetailCategoryPickerRow
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -83,14 +86,17 @@ fun NotificationCenterScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {},
     onNavigateToPermissionGuide: () -> Unit = {},
+    onNavigateToTransactionDetail: (Int) -> Unit = {},
     viewModel: NotificationCenterViewModel = hiltViewModel(),
 ) {
     val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var ignoreConfirmId by remember { mutableStateOf<Long?>(null) }
     var editItem by remember { mutableStateOf<NotificationRecord?>(null) }
+    var categoryPickerItem by remember { mutableStateOf<NotificationRecord?>(null) }
     var expandedConfirmed by remember { mutableStateOf(false) }
     var expandedIgnored by remember { mutableStateOf(false) }
+    val categoriesByType by viewModel.categoriesByType.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.uiEvent.collect { event ->
@@ -108,13 +114,28 @@ fun NotificationCenterScreen(
                         viewModel.restoreItem(event.recordId)
                     }
                 }
+                is NotificationCenterViewModel.UiEvent.OpenTransactionDetail ->
+                    onNavigateToTransactionDetail(event.transactionId)
             }
         }
     }
 
+    // 「已自动记录」行的「改分类」：复用详情页的分类选择行（DetailCategoryPickerRow），
+    // 只写回这一笔，不在通知中心重写一套分类 UI。
+    categoryPickerItem?.let { item ->
+        val typeKey = if (item.parsedType == "income") "income" else "expense"
+        ChangeCategoryDialog(
+            categories = categoriesByType[typeKey].orEmpty(),
+            onSelect = { categoryId ->
+                viewModel.changeConfirmedCategory(item.id, categoryId)
+                categoryPickerItem = null
+            },
+            onDismiss = { categoryPickerItem = null },
+        )
+    }
+
     // 确认前编辑对话框（复用 common 的）
     editItem?.let { item ->
-        val categoriesByType by viewModel.categoriesByType.collectAsStateWithLifecycle()
         val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
         val accounts by viewModel.accounts.collectAsStateWithLifecycle()
         com.aibill.android.presentation.ui.common.TransactionEditDialog(
@@ -178,12 +199,39 @@ fun NotificationCenterScreen(
         if (isInitialLoad) {
             LoadingState(modifier = Modifier.padding(paddingValues))
         } else if (allItems.isEmpty()) {
-            EmptyState(
-                icon = Icons.Outlined.NotificationsNone,
-                title = "没有待确认的通知",
-                subtitle = "支付后收到的通知会出现在这里，确认一下就入账",
-                modifier = Modifier.padding(paddingValues),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .padding(horizontal = Tokens.Spacing.screenHorizontal)
+                    .padding(top = Tokens.Spacing.md),
+            ) {
+                // 空列表也要看得到健康卡：否则监听服务失效时页面只剩「没有待确认的通知」，
+                // 一切看起来正常，用户根本不知道自动记账已经停了。
+                NlsHealthCard(
+                    isConnected = nlsConnected,
+                    pendingCount = pendingCount,
+                    onFix = onNavigateToPermissionGuide,
+                )
+                EmptyState(
+                    icon = Icons.Outlined.NotificationsNone,
+                    // 服务异常时文案必须指向修复，而不是「一切正常」
+                    title = if (nlsConnected) "没有待确认的通知" else "自动记账已暂停",
+                    subtitle = if (nlsConnected) {
+                        "支付后收到的通知会出现在这里，确认一下就入账"
+                    } else {
+                        "通知监听已断开，新的支付不会自动识别。点上方的「去设置」重新开启"
+                    },
+                    actionText = if (nlsConnected) null else "去修复",
+                    onAction = if (nlsConnected) null else onNavigateToPermissionGuide,
+                    iconTint = if (nlsConnected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.semantic.danger
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -230,7 +278,11 @@ fun NotificationCenterScreen(
                             key = { "confirmed_${it.id}" },
                             contentType = { "confirmed" },
                         ) { item ->
-                            ConfirmedNotificationItem(item = item)
+                            ConfirmedNotificationItem(
+                                item = item,
+                                onClick = { viewModel.openConfirmedTransaction(item.id) },
+                                onChangeCategory = { categoryPickerItem = item },
+                            )
                         }
                     }
                 }
@@ -479,14 +531,24 @@ private fun ConfirmedSummaryCard(
 
 /**
  * 已入账的单条通知（折叠区里）。弱化为一行，不再是一张卡。
+ *
+ * 行可点：进入对应交易详情（纠错入口）。右侧「改分类」直接换分类，
+ * 给一个不用先跳页的快捷路径。两者都靠 `linkedClientId` 找到那一笔；
+ * 找不到时 ViewModel 会 Toast 提示，不会跳空白页。
  */
 @Composable
-private fun ConfirmedNotificationItem(item: NotificationRecord) {
+private fun ConfirmedNotificationItem(
+    item: NotificationRecord,
+    onClick: () -> Unit,
+    onChangeCategory: () -> Unit,
+) {
     val timeText = remember(item.receivedAt) { formatTimeOfDay(item.receivedAt) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(Tokens.Radius.md))
+            .clickable(onClick = onClick)
             .padding(horizontal = Tokens.Spacing.md, vertical = Tokens.Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -515,8 +577,44 @@ private fun ConfirmedNotificationItem(item: NotificationRecord) {
                 style = AmountTypography.Stat,
                 showSign = false,
             )
+            Spacer(Modifier.width(Tokens.Spacing.xs))
         }
+        AppTextButton(text = "改分类", onClick = onChangeCategory)
     }
+}
+
+/**
+ * 「改分类」弹窗：内容用详情页同一套分类选择行（[DetailCategoryPickerRow]），
+ * 不自建第二套分类 UI。选中即写入并关闭。
+ */
+@Composable
+private fun ChangeCategoryDialog(
+    categories: List<Category>,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("改分类") },
+        text = {
+            Column {
+                Text(
+                    text = "只改这一笔流水，不影响以后的自动识别",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(Tokens.Spacing.md))
+                DetailCategoryPickerRow(
+                    availableCategories = categories,
+                    selectedCategoryId = null,
+                    onSelect = onSelect,
+                )
+            }
+        },
+        confirmButton = {
+            AppTextButton(text = "取消", onClick = onDismiss)
+        },
+    )
 }
 
 /**

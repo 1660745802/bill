@@ -129,7 +129,7 @@ class RecordIntakeTest {
         every { WidgetDataUpdater.notifyTransactionAdded(any(), any(), any(), any()) } answers { calls += "widget"; Unit }
         every {
             NotificationHelper.showAutoRecordedNotification(
-                any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } answers { calls += "receipt"; Unit }
         every { userPreferences.notificationPrivacy } returns flowOf(false)
@@ -181,6 +181,7 @@ class RecordIntakeTest {
             ruleSource = ruleSource,
             notificationRecordDao = notificationDao,
             accountRepository = accountRepository,
+            categoryRepository = mockk(relaxed = true),
             captureSession = com.aibill.android.data.ownership.CaptureSession(),
         )
     }
@@ -344,7 +345,7 @@ class RecordIntakeTest {
         val privacy = slot<Boolean>()
         every {
             NotificationHelper.showAutoRecordedNotification(
-                any(), any(), any(), any(), any(), capture(privacy), any(), any(),
+                any(), any(), any(), any(), any(), any(), capture(privacy), any(), any(),
             )
         } answers { calls += "receipt"; Unit }
 

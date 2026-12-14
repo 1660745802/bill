@@ -12,6 +12,7 @@ import com.aibill.android.data.notification.rules.NotificationRulesManager
 import com.aibill.android.service.QuickEntryService
 import com.aibill.android.service.UpdateManager
 import com.aibill.android.util.AppLogger
+import com.aibill.android.util.BatteryOptimizationHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,8 @@ class SettingsViewModel @Inject constructor(
 
     data class UiState(
         val notificationListenerGranted: Boolean = false,
+        /** 系统通知权限（Android 13+ POST_NOTIFICATIONS / 全局通知开关）；false 时提醒条才出现。 */
+        val notificationsEnabled: Boolean = true,
         val isLoading: Boolean = false,
         /** 「拉取记账规则」进行中，用于副标题 + 行内 spinner + 防重复点击。 */
         val isSyncingRules: Boolean = false,
@@ -135,7 +138,13 @@ class SettingsViewModel @Inject constructor(
         val enabledListeners = android.provider.Settings.Secure.getString(
             context.contentResolver, "enabled_notification_listeners"
         ).orEmpty()
-        _uiState.update { it.copy(notificationListenerGranted = enabledListeners.contains(context.packageName)) }
+        _uiState.update {
+            it.copy(
+                notificationListenerGranted = enabledListeners.contains(context.packageName),
+                // 用户可能在系统设置里单独关掉本 App 的通知：每次回到设置页重查
+                notificationsEnabled = BatteryOptimizationHelper.isPostNotificationEnabled(context),
+            )
+        }
     }
 
     fun onNotificationPrivacyChanged(enabled: Boolean) {

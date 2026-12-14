@@ -103,7 +103,7 @@ class NotificationProcessorTest {
         io.mockk.mockkObject(com.aibill.android.service.WidgetDataUpdater)
         every { com.aibill.android.service.WidgetDataUpdater.notifyTransactionAdded(any(), any(), any(), any()) } returns Unit
         io.mockk.mockkObject(com.aibill.android.util.NotificationHelper)
-        every { com.aibill.android.util.NotificationHelper.showAutoRecordedNotification(any(), any(), any(), any(), any(), any(), any(), any()) } returns Unit
+        every { com.aibill.android.util.NotificationHelper.showAutoRecordedNotification(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Unit
         every { com.aibill.android.util.NotificationHelper.showConfirmNotification(any(), any(), any(), any(), any(), any(), any()) } returns Unit
 
         every { userPreferences.aiParseEnabled } returns flowOf(true)
@@ -171,6 +171,7 @@ class NotificationProcessorTest {
             ruleSource = ruleSource,
             notificationRecordDao = notificationRecordDao,
             accountRepository = mockk(relaxed = true),
+            categoryRepository = mockk(relaxed = true),
             captureSession = captureSession,
         )
     }
@@ -236,7 +237,7 @@ class NotificationProcessorTest {
     private fun verifyNoReceipt() {
         io.mockk.verify(exactly = 0) {
             com.aibill.android.util.NotificationHelper.showAutoRecordedNotification(
-                any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         }
         io.mockk.verify(exactly = 0) {
@@ -268,7 +269,7 @@ class NotificationProcessorTest {
         coVerify(exactly = 1) { pendingTransactionDao.insert(any()) }
         io.mockk.verify(exactly = 1) {
             com.aibill.android.util.NotificationHelper.showAutoRecordedNotification(
-                any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         }
     }
@@ -331,7 +332,7 @@ class NotificationProcessorTest {
         )
         io.mockk.verify(exactly = 0) {
             com.aibill.android.util.NotificationHelper.showAutoRecordedNotification(
-                any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         }
     }

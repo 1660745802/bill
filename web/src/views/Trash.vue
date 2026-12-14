@@ -6,6 +6,7 @@ import { useConfirm } from '@/composables/useConfirm'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import SheetRow from '@/components/ui/SheetRow.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import Notice from '@/components/ui/Notice.vue'
 import Skeleton from '@/components/ui/Skeleton.vue'
 import Money from '@/components/ui/Money.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -17,6 +18,9 @@ const confirm = useConfirm()
 
 const transactions = ref<Transaction[]>([])
 const loading = ref(false)
+/* 加载失败与「回收站真的空」必须分开：过去 catch 只有 `ignore`，
+   于是断网时页面说「回收站是空的」——用户以为记录真的没了。 */
+const loadError = ref('')
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
@@ -34,8 +38,13 @@ async function fetchData() {
     if (data.code === 0) {
       transactions.value = data.data.items
       total.value = data.data.total
+      loadError.value = ''
+    } else {
+      loadError.value = data.message || '回收站没能加载出来'
     }
-  } catch { /* ignore */ }
+  } catch (e: any) {
+    loadError.value = e?.response?.data?.message || '回收站加载失败，请检查网络后重试'
+  }
   finally { loading.value = false }
 }
 
@@ -92,6 +101,14 @@ function nextPage() {
     <!-- 加载态 -->
     <div v-if="loading" class="sheet p-3">
       <Skeleton variant="rows" :lines="4" />
+    </div>
+
+    <!-- 加载失败（不扮成空回收站） -->
+    <div v-else-if="loadError" class="stack">
+      <Notice tone="danger">{{ loadError }}</Notice>
+      <button type="button" class="btn btn-outline btn-sm self-start" @click="fetchData()">
+        <AppIcon name="refresh" :size="13" :stroke="2.2" />重试
+      </button>
     </div>
 
     <!-- 空态 -->

@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.Flow
  *
  * - 原来 `observePending` / `observeConfirmed` / `observeAllWithConfirmedSince`
  *   三个近似查询收敛成一个 [observe]——通知中心展示的就是「待审 + 最近已确认」；
- * - 方法按意图命名，只保留 4 个。
+ * - 方法按意图命名，只保留少量读取口 + 两个状态标记方法。
  *
  * ## 边界
  *
@@ -43,6 +43,17 @@ interface ReviewQueue {
 
     /** 按 id 取一条；确认 / 忽略前核对状态用。 */
     suspend fun findById(id: Long): NotificationRecord?
+
+    /**
+     * 把一条记录映射到**流水** id（「已自动记录」行点进去看的交易详情）。
+     *
+     * `notification_records` 只存审计线索 `linked_client_id`，真正的服务端 `id` 在
+     * `pending_transactions`（`client_id → server_transaction_id`）。这里只做一次只读关联，
+     * 不把第二个 DAO 泄给上层。
+     *
+     * @return null = 该行没有 `linked_client_id`（老行）或已无对应缓存（交易被删/已撤销）
+     */
+    suspend fun findLinkedTransactionId(id: Long): Int?
 
     /** 忽略一条：只把状态置为 `ignored`，不入账、不发回执。 */
     suspend fun ignore(id: Long)

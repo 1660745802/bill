@@ -9,6 +9,8 @@ const confirm = useConfirm()
 interface Message {
   role: 'user' | 'assistant'
   content: string
+  /** 这条是「失败提示」：带着原问题，点「重试」直接重发（不用重新打一遍） */
+  retryText?: string
 }
 
 const messages = ref<Message[]>([])
@@ -36,6 +38,16 @@ async function sendMessage() {
   const userMessage = input.value.trim()
   messages.value.push({ role: 'user', content: userMessage })
   input.value = ''
+  await requestAnswer(userMessage)
+}
+
+/**
+ * 发一次请求并把回复（或失败提示）推进去。
+ *
+ * 拆出来是为了「重试」：失败后把原问题重新发一次，而不是让用户把刚才那段话
+ * 再打一遍（之前的实现里 textarea 已经被清空，重提问全靠手敲）。
+ */
+async function requestAnswer(userMessage: string, replaceIndex?: number) {
   loading.value = true
   await scrollToBottom()
 
@@ -43,24 +55,34 @@ async function sendMessage() {
     const { data } = await api.post('/ai/chat', {
       message: userMessage,
       session_id: sessionId.value || undefined,
-    }, { timeout: 30000 })
+    }, { timeout: 45000 })
 
     if (data.code === 0) {
       sessionId.value = data.data.session_id
       messages.value.push({ role: 'assistant', content: data.data.message })
     } else {
-      messages.value.push({ role: 'assistant', content: `⚠️ ${data.message}` })
+      messages.value.push({ role: 'assistant', content: `⚠️ ${data.message}`, retryText: userMessage })
     }
   } catch (e: any) {
     messages.value.push({
       role: 'assistant',
       content: `⚠️ ${e.response?.data?.message || '请求失败，请稍后再试'}`,
+      retryText: userMessage,
     })
   } finally {
     loading.value = false
     await scrollToBottom()
     fetchSessions()
+    /* replaceIndex 是「重试」传进来的旧失败气泡位置：拿到新回复后再删旧的那条。
+       先删再发的话，失败时会看不到上一条到底错在哪。 */
+    if (replaceIndex != null) messages.value.splice(replaceIndex, 1)
   }
+}
+
+/** 点「重试」：重发原问题（删掉那条失败气泡，避免聊天区堆满 ⚠️） */
+function retry(msg: Message, index: number) {
+  if (loading.value || !msg.retryText) return
+  requestAnswer(msg.retryText, index)
 }
 
 function askSuggestion(q: string) {
@@ -194,10 +216,20 @@ function onEnter(e: KeyboardEvent) {
           class="flex"
           :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
         >
-          <div
-            class="chat-bubble"
-            :class="msg.role === 'user' ? 'chat-bubble-user' : 'chat-bubble-ai'"
-          >{{ msg.content }}</div>
+          <div class="flex flex-col gap-1.5" :class="msg.role === 'user' ? 'items-end' : 'items-start'">
+            <div
+              class="chat-bubble"
+              :class="msg.role === 'user' ? 'chat-bubble-user' : 'chat-bubble-ai'"
+            >{{ msg.content }}</div>
+            <button
+              v-if="msg.retryText && !loading"
+              type="button"
+              class="chat-retry"
+              @click="retry(msg, i)"
+            >
+              <AppIcon name="refresh" :size="12" :stroke="2.2" />重试
+            </button>
+          </div>
         </div>
 
         <!-- 等待：三点动画 -->
@@ -350,6 +382,20 @@ function onEnter(e: KeyboardEvent) {
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-md) var(--radius-md) var(--radius-md) var(--radius-xs);
 }
+
+/* 失败重试：一条安静的小按钮贴在失败气泡下面，不抢视觉 */
+.chat-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.6875rem;
+  color: var(--color-ink-3);
+  background: var(--color-paper-raised);
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  padding: 0.125rem 0.5rem;
+}
+.chat-retry:hover { color: var(--color-ink-1); border-color: var(--color-ink-4); }
 
 /* 三点等待动画 */
 .chat-typing {

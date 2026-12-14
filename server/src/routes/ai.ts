@@ -7,6 +7,7 @@
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { zodResponse } from '../lib/validate.js'
 import crypto from 'node:crypto'
 import { authMiddleware } from '../middleware/auth.js'
 import { getDb } from '../db/index.js'
@@ -28,6 +29,9 @@ import { appLog } from '../services/logger.js'
 import {
   PARSE_INPUT_MAX_LEN,
   PARSE_INPUT_A11Y_MAX_LEN,
+  aiUserMessage,
+  failureCodeOf,
+  isRetryableFailure,
 } from '../lib/ai-failure.js'
 import {
   runParse,
@@ -234,6 +238,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
             fallback: 'manual',
             outcome: outcome.outcome,
             raw_input: outcome.rawInput,
+            ...(outcome.failureCode ? { failure_code: outcome.failureCode } : {}),
           }
 
         /* #7 模型输出不可解析：code 5002 + 200 */
@@ -246,6 +251,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
             fallback: 'manual',
             outcome: outcome.outcome,
             raw_input: outcome.rawInput,
+            ...(outcome.failureCode ? { failure_code: outcome.failureCode } : {}),
           }
 
         /* 穷尽兜底：ParseOutcome 新增 kind 时这里**编译报错**，
@@ -277,7 +283,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
           })
         }
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message, outcome: 'unavailable' }
+        return { code: 2000, data: null, ...zodResponse(err), outcome: 'unavailable' }
       }
       throw err
     }
@@ -294,7 +300,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         if (err instanceof z.ZodError) {
           reply.code(400)
-          return { code: 2000, data: null, message: err.errors[0].message }
+          return { code: 2000, data: null, ...zodResponse(err) }
         }
         throw err
       }
@@ -364,7 +370,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         if (err instanceof z.ZodError) {
           reply.code(400)
-          return { code: 2000, data: null, message: err.errors[0].message }
+          return { code: 2000, data: null, ...zodResponse(err) }
         }
         throw err
       }
@@ -471,15 +477,25 @@ ${dataContext}${memoryContext}
       // 加入当前消息（用户输入一律包裹）
       messages.push({ role: 'user', content: `<user_input>\n${body.message}\n</user_input>` })
 
-      // 调用 LLM
-      const aiResponse = await chatCompletion(messages, 0.7, 15000, userId)
+      // 先把用户这一问落库：AI 失败时问题不能跟着丢。
+      //
+      // 过去是「成功后才把 user + assistant 一起写」，于是超时/上游 502 之后
+      // 会话里没有这条提问——用户重发一遍等于又问一次模型，白烧额度，也看不到自己问过什么。
+      // 现在失败只缺助手那颗回复，问题仍在（会话列表也能找回）。
+      db.prepare(
+        `INSERT INTO ai_conversations (user_id, session_id, role, content) VALUES (?, ?, 'user', ?)`,
+      ).run(userId, sessionId, body.message)
 
-      // 存储对话记录
-      const insertMsg = db.prepare(
-        `INSERT INTO ai_conversations (user_id, session_id, role, content) VALUES (?, ?, ?, ?)`,
-      )
-      insertMsg.run(userId, sessionId, 'user', body.message)
-      insertMsg.run(userId, sessionId, 'assistant', aiResponse)
+      // 调用 LLM
+      //
+      // 超时 30s（与 parse 的单次预算一致）：15s 在国产模型 + 带工具上下文时
+      // 很容易把「稍慢但能答」的请求判死，用户看到的是「AI 出错」。
+      const aiResponse = await chatCompletion(messages, 0.7, 30_000, userId)
+
+      // 存储助手回复（用户那条已在调模型前写入）
+      db.prepare(
+        `INSERT INTO ai_conversations (user_id, session_id, role, content) VALUES (?, ?, 'assistant', ?)`,
+      ).run(userId, sessionId, aiResponse)
 
       // 检测用户消息是否包含偏好关键词
       const preferenceKeywords = /一般|通常|总是|每次|习惯|默认|都是|喜欢/
@@ -503,11 +519,19 @@ ${dataContext}${memoryContext}
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)
-        return { code: 2000, data: null, message: err.errors[0].message }
+        return { code: 2000, data: null, ...zodResponse(err) }
       }
       if (err instanceof AiError) {
-        reply.code(502)
-        return { code: 5003, data: null, message: err.message }
+        /* 502/504 分开：超时是「慢」，上游错是「坏」，客户端据此决定
+           「重试」还是「去设置里看 Key」——过去一律 502，用户只能盲点重试。 */
+        reply.code(err.type === 'AI_TIMEOUT' ? 504 : 502)
+        return {
+          code: 5003,
+          data: null,
+          message: aiUserMessage(err),
+          failure_code: failureCodeOf(err),
+          retryable: isRetryableFailure(err),
+        }
       }
       throw err
     }
