@@ -11,10 +11,12 @@ import com.aibill.android.domain.notification.Capture
 import com.aibill.android.domain.notification.CaptureArchive
 import com.aibill.android.domain.notification.CaptureFunnelStats
 import com.aibill.android.domain.notification.NotificationInterpreter
+import com.aibill.android.domain.notification.AdaptivePackageAdmission
 import com.aibill.android.domain.notification.ParseOutcome
 import com.aibill.android.domain.notification.ParsedTransaction
 import com.aibill.android.domain.notification.ScoredAdmission
 import com.aibill.android.domain.notification.SourceChannel
+import com.aibill.android.domain.notification.UncertainBillSignal
 import com.aibill.android.domain.record.CapturedNotification
 import com.aibill.android.domain.record.RecordIntent
 import com.aibill.android.domain.record.RecordIntake
@@ -40,7 +42,7 @@ import javax.inject.Singleton
  *       ├ Unparsed      → 丢弃（不落待审 / 不发通知；计数 + warn）
  *       ├ InvalidInput  → 丢弃（入参非法 HTTP 400，单独计数，不混入 AI 失败率）
  *       ├ AuthExpired   → CaptureArchive.captureAuthPending 落 auth_pending，重登后重放
- *       └ NotATransaction / Disabled → 丢弃
+ *       └ NotATransaction → 本地有强交易特征（[UncertainBillSignal]）则**转待审**，否则丢弃
  * ```
  *
  * 每条策略都是独立 module（interface 在 `domain/notification/`、实现在 `data/notification/`），
@@ -66,6 +68,7 @@ class NotificationProcessor @Inject constructor(
     private val ruleSource: NotificationRuleSource,
     private val captureFunnelStats: CaptureFunnelStats,
     private val captureSession: CaptureSession,
+    private val packageAdmission: AdaptivePackageAdmission,
 ) : NotificationSink {
 
     /**
@@ -79,8 +82,34 @@ class NotificationProcessor @Inject constructor(
     }
 
     private suspend fun processCaptured(capture: Capture, owner: kotlinx.coroutines.Job) {
-        when (val outcome = interpreter.read(capture)) {
-            is ParseOutcome.Disabled, is ParseOutcome.NotATransaction -> Unit
+        // 按包自适应准入（见 [AdaptivePackageAdmission]）：近 30 天 ≥20 次调用且 0 次命中的包
+        // 不再交给 AI —— 线上约 19% 的调用来自这类纯广告推送。静音期间仍跑本地强信号自愈。
+        when (val decision = packageAdmission.evaluate(capture)) {
+            is AdaptivePackageAdmission.Decision.Skip -> {
+                appLogger.debug(
+                    "NLS",
+                    "按包静音（历史 ${decision.stats.attempts} 次 0 命中），跳过 AI: " +
+                        "pkg=${capture.packageName}"
+                )
+                return
+            }
+
+            AdaptivePackageAdmission.Decision.Allow -> Unit
+        }
+        val outcome = interpreter.read(capture)
+        // 命中率统计：只有「产出账 / 转成待确认」才算成功，其余都是空跑（静音的依据）。
+        packageAdmission.record(
+            capture,
+            producedBill = outcome is ParseOutcome.Parsed ||
+                (outcome is ParseOutcome.NotATransaction &&
+                    UncertainBillSignal.detect(capture.fullText, ruleSource.snapshot().uncertainVocabulary) != null),
+        )
+        when (outcome) {
+            is ParseOutcome.Disabled -> Unit
+            // AI 明确说「不是账」。但线上实证表明这里有真账被漏（区别只是促销尾巴）：
+            // 本地证据够强时**不静默丢弃，转待审池让用户看一眼**（不自动入账）。
+            // 证据不足 → 保持旧行为（丢弃，只在日志留一行）。
+            is ParseOutcome.NotATransaction -> reviewUncertain(capture)
             // 解析失败 = **不确定**（区别于「AI 判定不是账」）：既不是「是账」也不是「不是账」。
             // 不落待审、不发通知、不打扰用户 —— 让用户面对一条没有金额/分类的原文
             // 等于「形式上留痕、实质上丢弃」（用户没法审）。留痕责任在服务端 `ai_parse_logs`。
@@ -234,8 +263,70 @@ class NotificationProcessor @Inject constructor(
         )
     }
 
+    /**
+     * AI 判「非账」→ 看本地证据：够强就进待审池（用户确认后入账），否则丢弃。
+     *
+     * 判据在 [UncertainBillSignal]（纯函数）：有货币金额 + 交易动词 + 无营销/汇总/凭证语义。
+     * 它**不决定「是不是账」**（那是 AI 的事），只决定「值不值得让用户看一眼」——
+     * 所以不会破坏「AI 是唯一裁判」：未经用户确认的东西不会进账本。
+     */
+    private suspend fun reviewUncertain(capture: Capture) {
+        val signal = UncertainBillSignal.detect(capture.fullText, ruleSource.snapshot().uncertainVocabulary)
+        if (signal == null) {
+            appLogger.debug("NLS", "AI 判非账，本地无强交易特征 → 丢弃: pkg=${capture.packageName}")
+            return
+        }
+        // 重复投递本应在预筛被拦；这里再兜一层，避免同一条通知反复打扰。
+        if (notificationRecordDao.findDuplicate(
+                capture.packageName,
+                capture.fullText,
+                capture.receivedAt - UNCERTAIN_DEDUP_WINDOW_MS,
+            ) != null
+        ) {
+            appLogger.debug("NLS", "AI 判非账 → 待审，但同内容已在窗口内存在，跳过: pkg=${capture.packageName}")
+            return
+        }
+        val recordId = notificationRecordDao.insert(
+            NotificationRecordEntity(
+                packageName = capture.packageName,
+                title = capture.title.ifBlank { null },
+                content = capture.fullText,
+                parsedAmount = signal.amountCents,
+                parsedType = signal.type,
+                parsedDescription = null,
+                status = STATUS_PARSED,
+                linkedClientId = autoClientId(
+                    packageName = capture.packageName,
+                    content = capture.fullText,
+                    receivedAt = capture.receivedAt,
+                    amountCents = signal.amountCents,
+                ),
+                receivedAt = capture.receivedAt,
+            )
+        )
+        NotificationHelper.showConfirmNotification(
+            context = context,
+            recordId = recordId,
+            amount = signal.amountCents,
+            description = null,
+            source = NotificationSourceMapping.friendlyName(
+                capture.packageName,
+                ruleSource.snapshot().sourceMapping,
+            ),
+            privacyMode = userPreferences.notificationPrivacy.first(),
+        )
+        appLogger.info(
+            "NLS",
+            "AI 判非账但本地特征强 → 待确认: amount=${signal.amountCents} type=${signal.type} " +
+                "pkg=${capture.packageName}",
+        )
+    }
+
     private companion object {
         /** AI 有结果、待用户确认（通知中心列表读 `status IN ('raw','parsed')`）。 */
         const val STATUS_PARSED = "parsed"
+
+        /** 同一条通知重复投递时，待审项的去重窗口。 */
+        const val UNCERTAIN_DEDUP_WINDOW_MS = 5 * 60 * 1000L
     }
 }

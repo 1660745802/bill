@@ -12,20 +12,28 @@ package com.aibill.android.domain.notification
  * @param notificationListenerEnabled 通知监听权限（核心：没它整条链路不捕获）
  * @param accessibilityEnabled 无障碍服务（覆盖「无通知」场景，如部分银行 App）
  * @param batteryOptimizationIgnored 已加入电池优化白名单（不加则后台可能被杀）
+ * @param accessibilityConnected 无障碍服务**实际连上了**（开关开着 ≠ 服务活着：
+ *        ROM 解绑/进程被杀时开关依旧是开的，这是最难被发现的失效路径）。
+ *        仅在 [accessibilityEnabled] 为 true 时有意义；默认 true 为了兼容旧调用点/假实现。
  */
 data class AutomationHealth(
     val notificationListenerEnabled: Boolean,
     val accessibilityEnabled: Boolean,
     val batteryOptimizationIgnored: Boolean,
+    val accessibilityConnected: Boolean = true,
 ) {
     /** 核心能力缺失：通知监听没开 → 自动记账**当前不会工作**。 */
     val coreBroken: Boolean get() = !notificationListenerEnabled
 
+    /** 无障碍开关开着但服务已断 —— 看起来在记，实际一条都没记。 */
+    val accessibilityDropped: Boolean get() = accessibilityEnabled && !accessibilityConnected
+
     /**
-     * 能力不完整：无障碍未开（无通知场景漏账）或电池未加白（后台有被杀风险）。
+     * 能力不完整：无障碍未开/已断（无通知场景漏账）或电池未加白（后台有被杀风险）。
      * 此时自动记账**会工作但不完整**，文案不得说「不会工作」（不主张不确定的状态）。
      */
-    val degraded: Boolean get() = !accessibilityEnabled || !batteryOptimizationIgnored
+    val degraded: Boolean
+        get() = !accessibilityEnabled || accessibilityDropped || !batteryOptimizationIgnored
 
     /** 是否需要首页提示（任一不满足即提示，直至用户处理）。 */
     val needsAttention: Boolean get() = coreBroken || degraded
@@ -35,6 +43,7 @@ data class AutomationHealth(
         get() = buildList {
             if (!notificationListenerEnabled) add(Item.NOTIFICATION_LISTENER)
             if (!accessibilityEnabled) add(Item.ACCESSIBILITY)
+            if (accessibilityDropped) add(Item.ACCESSIBILITY_DISCONNECTED)
             if (!batteryOptimizationIgnored) add(Item.BATTERY_OPTIMIZATION)
         }
 
@@ -42,6 +51,10 @@ data class AutomationHealth(
     enum class Item {
         NOTIFICATION_LISTENER,
         ACCESSIBILITY,
+
+        /** 开关开着但服务已断：需要去设置里关掉再开一次（Android 没有 rebind API）。 */
+        ACCESSIBILITY_DISCONNECTED,
+
         BATTERY_OPTIMIZATION,
     }
 }

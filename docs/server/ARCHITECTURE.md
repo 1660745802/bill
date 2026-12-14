@@ -237,6 +237,10 @@ env `RULES_PATH`（默认 `<cwd>/config/rules.json`）。非 Docker 部署需保
 
 - `validateRules` 新增可选键（**出现即校验类型、缺失放行**，与 `list_page_*` 同款）：
   `a11y.merchant_labels`(string[]) · `a11y.profiles_schema`(positiveInt) · `a11y.app_profiles`(Record)。
+  客户端本地词表键（string[]，缺失放行）：`a11y.non_payment_labels`（金额左侧出现即视为非实付：余额/优惠/额度…）·
+  `processor.uncertain_noise_keywords` / `uncertain_transfer_verbs` / `uncertain_income_verbs` / `uncertain_expense_verbs`
+  （「AI 判非账但本地证据强 → 转待审」的判据）。**兼容性**：纯增量可选键；旧 app 的 Moshi 不开 failOnUnknown，直接忽略，
+  继续用内置；新 app 遇旧服务端缺键 → 用 `assets/default_rules.json` 兜底。
 - `validateAppProfiles`（`lib/notification-rules.ts`）逐键校验：profile 内数组键 `success_keywords` /
   `embedded_success_keywords` / `exclude_keywords` / `merchant_labels` 必须是「元素为非空 string 的数组」
   ——**允许空数组**（`[]` = 显式清空，见契约 §10 语义 3）；`list_page_head_chars` 正整数；

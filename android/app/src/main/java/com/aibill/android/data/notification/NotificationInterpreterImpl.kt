@@ -184,6 +184,18 @@ class NotificationInterpreterImpl @Inject constructor(
                 )
             }
 
+            // 账户线索观察日志（仅记录，不参与任何判定）：
+            // 绑卡支付时「微信/支付宝通知」与「银行卡通知」可能同时出现，也可能只有一边，目前没有足够数据决定
+            // 该怎么归到账户。先把线索和来源记下来，等线上样本够了再决定规则。
+            // 只记线索本身（卡尾号为四位尾号，不含完整卡号/金额/正文）。
+            appLogger.info(
+                "ACCOUNT",
+                "账户线索: ch=${capture.channel.logTag} pkg=${capture.packageName} " +
+                    "accountId=${aiItem.accountId} accountName=${aiItem.accountName} " +
+                    "cardTail=${aiItem.cardTail} hasOrderNo=${!aiItem.orderNo.isNullOrBlank()} " +
+                    "type=$safeType"
+            )
+
             val isComplete = aiItem.amount > 0 &&
                 safeType in VALID_TYPES &&
                 // 本地校验仍是必要条件（金额佐证/范围/类型），它拦的是「幻觉金额」

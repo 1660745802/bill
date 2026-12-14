@@ -89,6 +89,8 @@ data class A11yRules(
     val listPageMinAmounts: Int = A11yRecognition.LIST_PAGE_MIN_AMOUNTS,
     /** 全局商家标签；缺省 = `findMerchant` 原硬编码 9 标签（行为不变）。 */
     val merchantLabels: List<String> = A11yProfileResolver.DEFAULT_MERCHANT_LABELS,
+    /** 非本次支付的金额语义标签；缺省空 = 不做语义过滤（真正的兜底词表在 assets）。 */
+    val nonPaymentLabels: List<String> = emptyList(),
     /** A11Y 摘取 profile 版本；缺失/≠ [A11yProfileResolver.PROFILES_SCHEMA] → 忽略整个 app_profiles。 */
     val profilesSchema: Int? = null,
     /** per-App 摘取覆盖（契约 §2/§3）；仅在 schema 认识时被消费。 */
@@ -106,4 +108,9 @@ data class ProcessorRules(
     val marketingCommaKeywords: List<String>,
     val maxAmountCents: Int,
     val minAmountCents: Int,
+    /** 待确认交易判定词表（`processor.uncertain_*`）；缺省空 = 不转待审（真正的兜底词表在 assets）。 */
+    val uncertainNoiseKeywords: List<String> = emptyList(),
+    val uncertainTransferVerbs: List<String> = emptyList(),
+    val uncertainIncomeVerbs: List<String> = emptyList(),
+    val uncertainExpenseVerbs: List<String> = emptyList(),
 )

@@ -204,6 +204,28 @@ describe('validateRules · 拒绝规则', () => {
     expect(validateRules(lm2).join('|')).toMatch(/list_page_min_amounts 若出现必须是正整数/)
   })
 
+  it('客户端本地词表键：缺失放行（旧载荷兼容）；出现则必须是非空字符串数组', () => {
+    const keys = [
+      ['a11y', 'non_payment_labels'],
+      ['processor', 'uncertain_noise_keywords'],
+      ['processor', 'uncertain_transfer_verbs'],
+      ['processor', 'uncertain_income_verbs'],
+      ['processor', 'uncertain_expense_verbs'],
+    ] as const
+
+    const base = loadReal()
+    for (const [group, key] of keys) delete (base[group] as Record<string, unknown>)[key]
+    expect(validateRules(base)).toEqual([])
+
+    for (const [group, key] of keys) {
+      for (const bad of ['词', [], [''], [1]]) {
+        const r = loadReal()
+        ;(r[group] as Record<string, unknown>)[key] = bad
+        expect(validateRules(r).join('|')).toContain(`${group}.${key}`)
+      }
+    }
+  })
+
   it('A11Y profile：缺失放行；全局 merchant_labels / profiles_schema 类型错拒绝', () => {
     const base = loadReal()
     delete (base.a11y as Record<string, unknown>).merchant_labels

@@ -50,12 +50,15 @@ class NotificationRulesForwardCompatTest {
                  "per_package":[],"default_rule":{"exclude_content_contains":[]}},
           "a11y":{"embedded_payment_apps":["com.tencent.mm"],"success_keywords":["支付成功"],
                   "embedded_success_keywords":[],"common_exclude_keywords":[],"wechat_alipay_exclude_keywords":[],
-                  "amount_regex":"[¥￥][ \\t\\n\\x0B\\f\\r\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*(\\d+\\.?\\d{0,2})","cooldown_minutes":5},
+                  "amount_regex":"[¥￥][ \\t\\n\\x0B\\f\\r\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*(\\d+\\.?\\d{0,2})","cooldown_minutes":5,
+                  "non_payment_labels":["LABEL_X"]},
           "sms":{"spam_keywords":["退订"]},
           "source_mapping":{"com.tencent.mm":"微信"},
           "processor":{"scoring_window_seconds":10,"dedup_window_seconds":60,
                        "marketing_suffix_cutoffs":["点击领取"],"marketing_comma_keywords":["红包"],
-                       "max_amount_cents":10000000,"min_amount_cents":1}
+                       "max_amount_cents":10000000,"min_amount_cents":1,
+                       "uncertain_noise_keywords":["N"],"uncertain_transfer_verbs":["T"],
+                       "uncertain_income_verbs":["I"],"uncertain_expense_verbs":["E"]}
         }}
     """.trimIndent()
 

@@ -163,6 +163,8 @@ data class A11yRulesDto(
     @Json(name = "list_page_min_amounts") val listPageMinAmounts: Int? = null,
     /** 全局商家标签（服务端 `docs/server/API.md` 附录 C §10；缺省 → 客户端内置 9 标签）。 */
     @Json(name = "merchant_labels") val merchantLabels: List<String>? = null,
+    /** 非本次支付的金额语义标签（余额/优惠/额度…）；缺省 → assets 兜底。旧服务端无此键。 */
+    @Json(name = "non_payment_labels") val nonPaymentLabels: List<String>? = null,
     /** A11Y 摘取 profile 版本（契约 §5）；缺失/≠1 → 客户端忽略整个 app_profiles。 */
     @Json(name = "profiles_schema") val profilesSchema: Int? = null,
     /** per-App 摘取覆盖（契约 §2/§3）；仅 profiles_schema 认识时消费。未知键忽略。 */
@@ -197,5 +199,10 @@ data class ProcessorRulesDto(
     @Json(name = "marketing_suffix_cutoffs") val marketingSuffixCutoffs: List<String>?,
     @Json(name = "marketing_comma_keywords") val marketingCommaKeywords: List<String>?,
     @Json(name = "max_amount_cents") val maxAmountCents: Int?,
-    @Json(name = "min_amount_cents") val minAmountCents: Int?
+    @Json(name = "min_amount_cents") val minAmountCents: Int?,
+    /** 「AI 判非账但本地证据强 → 转待审」的词表；旧服务端无这些键 → null → assets 兜底。 */
+    @Json(name = "uncertain_noise_keywords") val uncertainNoiseKeywords: List<String>? = null,
+    @Json(name = "uncertain_transfer_verbs") val uncertainTransferVerbs: List<String>? = null,
+    @Json(name = "uncertain_income_verbs") val uncertainIncomeVerbs: List<String>? = null,
+    @Json(name = "uncertain_expense_verbs") val uncertainExpenseVerbs: List<String>? = null,
 )

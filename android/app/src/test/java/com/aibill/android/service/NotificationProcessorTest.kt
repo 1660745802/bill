@@ -31,6 +31,7 @@ import com.aibill.android.data.remote.dto.response.AiParseResponseDto
 import com.aibill.android.data.remote.dto.response.AiParsedItemDto
 import com.aibill.android.data.remote.dto.response.ApiResponse
 import com.aibill.android.data.remote.unconfirmedApiResponse
+import com.aibill.android.domain.notification.AdaptivePackageAdmission
 import com.aibill.android.domain.notification.CaptureArchive
 import com.aibill.android.domain.notification.CaptureFunnelStats
 import com.aibill.android.domain.notification.SourceChannel
@@ -148,6 +149,10 @@ class NotificationProcessorTest {
             ruleSource = ruleSource,
             captureFunnelStats = captureFunnelStats,
             captureSession = captureSession,
+            // 无历史统计 → 恒放行，等价于「未启用按包准入」，不影响既有用例断言。
+            packageAdmission = AdaptivePackageAdmission(
+                com.aibill.android.data.notification.PrefsPackageAdmissionStore(context),
+            ) { false },
         )
     }
 

@@ -323,7 +323,11 @@ private fun AutomationHealthCard(health: AutomationHealth, onFix: () -> Unit) {
             Spacer(Modifier.width(Tokens.Spacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (health.coreBroken) "自动记账当前不会工作" else "自动记账能力不完整",
+                    text = when {
+                        health.coreBroken -> "自动记账当前不会工作"
+                        health.accessibilityDropped -> "无障碍识别已失效，需重新开启"
+                        else -> "自动记账能力不完整"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = fg,
@@ -347,6 +351,7 @@ private fun AutomationHealthCard(health: AutomationHealth, onFix: () -> Unit) {
 private fun AutomationHealth.Item.label(): String = when (this) {
     AutomationHealth.Item.NOTIFICATION_LISTENER -> "通知监听未开启"
     AutomationHealth.Item.ACCESSIBILITY -> "无障碍服务未开启"
+    AutomationHealth.Item.ACCESSIBILITY_DISCONNECTED -> "无障碍服务已断开（开关看着是开的）"
     AutomationHealth.Item.BATTERY_OPTIMIZATION -> "未加入电池优化白名单"
 }
 

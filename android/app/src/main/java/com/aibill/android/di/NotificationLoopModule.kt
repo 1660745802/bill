@@ -5,9 +5,11 @@ import com.aibill.android.data.notification.BalanceConsistencyImpl
 import com.aibill.android.data.notification.CaptureIngressImpl
 import com.aibill.android.data.notification.CaptureArchiveImpl
 import com.aibill.android.data.notification.NotificationInterpreterImpl
+import com.aibill.android.data.notification.PrefsPackageAdmissionStore
 import com.aibill.android.data.notification.ScoredAdmissionImpl
 import com.aibill.android.domain.notification.AiCircuitBreaker
 import com.aibill.android.domain.notification.BalanceConsistency
+import com.aibill.android.domain.notification.AdaptivePackageAdmission
 import com.aibill.android.domain.notification.CaptureArchive
 import com.aibill.android.domain.notification.CaptureIngress
 import com.aibill.android.domain.notification.NotificationInterpreter
@@ -63,6 +65,21 @@ object NotificationLoopModule {
     @Provides
     @Singleton
     fun provideCaptureIngress(impl: CaptureIngressImpl): CaptureIngress = impl
+
+    /**
+     * 按包自适应准入：用每个包自己的历史命中率决定还要不要交给 AI
+     * （线上约 19% 的调用来自永远不出账的广告包）。
+     */
+    @Provides
+    @Singleton
+    fun providePackageAdmission(
+        store: PrefsPackageAdmissionStore,
+        ruleSource: com.aibill.android.domain.notification.NotificationRuleSource,
+    ): AdaptivePackageAdmission = AdaptivePackageAdmission(store) { text ->
+        // 词表随云控代际走：每次现取快照，不在构造时固化。
+        com.aibill.android.domain.notification.UncertainBillSignal
+            .detect(text, ruleSource.snapshot().uncertainVocabulary) != null
+    }
 
     /**
      * 余额自洽校验（纯本地）：用上一条同卡余额自证金额；不一致只降级待审，不拒收。

@@ -54,6 +54,8 @@ import com.aibill.android.presentation.theme.PrimaryButton
 import com.aibill.android.presentation.theme.SecondaryButton
 import com.aibill.android.presentation.theme.Tokens
 import com.aibill.android.presentation.theme.semantic
+import com.aibill.android.util.A11yLinkState
+import com.aibill.android.util.A11yLinkStatus
 import com.aibill.android.util.BatteryOptimizationHelper
 
 /**
@@ -92,6 +94,8 @@ fun PermissionGuideScreen(
     var isPostNotificationEnabled by remember {
         mutableStateOf(BatteryOptimizationHelper.isPostNotificationEnabled(context))
     }
+    // 无障碍是「开关 + 连接态」两件事，开关开着但服务已断开时这里看得到。
+    var a11yLinkState by remember { mutableStateOf(A11yLinkStatus.of(context)) }
     val supportsSms = remember {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
     }
@@ -123,6 +127,7 @@ fun PermissionGuideScreen(
                     context,
                     Manifest.permission.RECEIVE_SMS,
                 ) == PackageManager.PERMISSION_GRANTED
+                a11yLinkState = A11yLinkStatus.of(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -225,8 +230,8 @@ fun PermissionGuideScreen(
                     }
                 }
 
-                // ===== 无法自动检测的两项 =====
-                SectionHeader(title = "厂商后台设置", subtitle = "需要手动确认")
+                // ===== 可检测的两项 =====
+                SectionHeader(title = "厂商后台设置", subtitle = "需手动确认，状态可自动检测")
                 GroupedList {
                     PermissionItem(
                         title = "后台自启动",
@@ -244,9 +249,15 @@ fun PermissionGuideScreen(
                     GroupedDivider()
                     PermissionItem(
                         title = "无障碍服务",
-                        description = "识别微信/支付宝支付结果页，覆盖无通知的场景",
-                        isGranted = null,
-                        actionText = "去设置",
+                        // 开关开着 ≠ 服务活着：ROM 解绑后开关依旧显示开启，需要用户「关掉再打开」。
+                        description = when (a11yLinkState) {
+                            A11yLinkState.DISCONNECTED ->
+                                "开关是开的，但服务已断开：请关掉再打开一次"
+
+                            else -> "识别微信/支付宝支付结果页，覆盖无通知的场景"
+                        },
+                        isGranted = a11yLinkState == A11yLinkState.CONNECTED,
+                        actionText = if (a11yLinkState == A11yLinkState.DISCONNECTED) "重新开启" else "去设置",
                         onAction = {
                             val intent = android.content.Intent(
                                 android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS

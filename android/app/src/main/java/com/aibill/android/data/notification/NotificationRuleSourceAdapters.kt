@@ -3,6 +3,7 @@ package com.aibill.android.data.notification
 import com.aibill.android.domain.notification.A11yGlobalProfile
 import com.aibill.android.domain.notification.A11yProfileResolver
 import com.aibill.android.domain.notification.BlockAction
+import com.aibill.android.domain.notification.UncertainBillSignal
 import com.aibill.android.domain.notification.LegacyCriteria
 import com.aibill.android.domain.notification.NotificationRuleSnapshot
 import com.aibill.android.domain.notification.NotificationRuleSource
@@ -100,6 +101,13 @@ internal fun deriveSnapshot(rules: NotificationRules, generation: Int, logger: A
         a11yListPageKeywords = rules.a11y.listPageKeywords,
         a11yListPageMinAmounts = rules.a11y.listPageMinAmounts,
         a11yGlobalProfile = a11yGlobalProfile,
+        a11yNonPaymentLabels = rules.a11y.nonPaymentLabels,
+        uncertainVocabulary = UncertainBillSignal.Vocabulary(
+            noise = rules.processor.uncertainNoiseKeywords,
+            transferVerbs = rules.processor.uncertainTransferVerbs,
+            incomeVerbs = rules.processor.uncertainIncomeVerbs,
+            expenseVerbs = rules.processor.uncertainExpenseVerbs,
+        ),
         a11yPackageProfiles = a11yPackageProfiles,
         // 契约 §11.2：归表在这一层校验并编译（非法值 → 不入表 = BLOCK，并 warn）。
         prefilterPolicy = compilePrefilterPolicy(rules.prefilterPolicy, logger),

@@ -239,6 +239,12 @@ const OPTIONAL_RULES_SHAPE: readonly RulesShapeSpec[] = [
   { path: 'a11y.profiles_schema', kind: 'positiveInt' },
   // 营销词首次出现处截断（`MarketingSuffixCleaner`）；缺失 = 客户端内置默认
   { path: 'processor.marketing_comma_keywords', kind: 'string[]' },
+  // 客户端本地「非实付金额 / 待确认交易」词表（旧客户端忽略这些键，继续用内置；缺失 = 客户端内置）
+  { path: 'a11y.non_payment_labels', kind: 'string[]' },
+  { path: 'processor.uncertain_noise_keywords', kind: 'string[]' },
+  { path: 'processor.uncertain_transfer_verbs', kind: 'string[]' },
+  { path: 'processor.uncertain_income_verbs', kind: 'string[]' },
+  { path: 'processor.uncertain_expense_verbs', kind: 'string[]' },
 ]
 
 function validateOptionalShape(rules: Record<string, unknown>): string[] {

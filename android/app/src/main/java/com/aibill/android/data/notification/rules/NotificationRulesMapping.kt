@@ -85,6 +85,10 @@ internal object NotificationRulesMapping {
                 marketingCommaKeywords = dto.processor?.marketingCommaKeywords ?: defaults.processor.marketingCommaKeywords,
                 maxAmountCents = dto.processor?.maxAmountCents ?: defaults.processor.maxAmountCents,
                 minAmountCents = dto.processor?.minAmountCents ?: defaults.processor.minAmountCents,
+                uncertainNoiseKeywords = dto.processor?.uncertainNoiseKeywords ?: defaults.processor.uncertainNoiseKeywords,
+                uncertainTransferVerbs = dto.processor?.uncertainTransferVerbs ?: defaults.processor.uncertainTransferVerbs,
+                uncertainIncomeVerbs = dto.processor?.uncertainIncomeVerbs ?: defaults.processor.uncertainIncomeVerbs,
+                uncertainExpenseVerbs = dto.processor?.uncertainExpenseVerbs ?: defaults.processor.uncertainExpenseVerbs,
             ),
             // 契约 §3：precheck 不写在 rules.json 里手抄，也不进 assets 兜底。
             precheck = dto.precheck?.toSpec() ?: PrecheckSpec.EMPTY,
@@ -143,6 +147,7 @@ internal object NotificationRulesMapping {
         listPageMinAmounts = dto.a11y?.listPageMinAmounts
             ?: A11yRecognition.LIST_PAGE_MIN_AMOUNTS,
         merchantLabels = dto.a11y?.merchantLabels ?: A11yProfileResolver.DEFAULT_MERCHANT_LABELS,
+        nonPaymentLabels = dto.a11y?.nonPaymentLabels ?: defaults().a11y.nonPaymentLabels,
         profilesSchema = dto.a11y?.profilesSchema,
         appProfiles = dto.a11y?.appProfiles?.mapValues { (_, profile) -> profile.toOverride() }
             ?: emptyMap(),

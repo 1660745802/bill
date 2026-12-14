@@ -74,6 +74,10 @@ data class NotificationRuleSnapshot(
     val a11yListPageKeywords: List<String> = emptyList(),
     val a11yListPageMinAmounts: Int = 0,
     val a11yGlobalProfile: A11yGlobalProfile = A11yGlobalProfile(),
+    /** 非本次支付的金额语义标签（`a11y.non_payment_labels`）；空 = 不做语义过滤。 */
+    val a11yNonPaymentLabels: List<String> = emptyList(),
+    /** 待确认交易判定词表（`processor.uncertain_*`）；全空 = 永不转待审。 */
+    val uncertainVocabulary: UncertainBillSignal.Vocabulary = UncertainBillSignal.Vocabulary(),
     val a11yPackageProfiles: Map<String, A11yPackageProfile> = emptyMap(),
     /**
      * 云控归表（跨端契约 §11.2）：`rule_id → BlockAction`。

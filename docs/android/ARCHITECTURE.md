@@ -263,6 +263,36 @@ A11Y 只采命中片段、不采整页）。**缺省 = `block`**（旧快照零�
 **分类学习**：精确匹配 → 包含匹配；AI 入库后 `learnFromCorrection(merchant, categoryId)`；
 用户改分类后反向学习。稳态命中 60-70%，显著省 AI 调用。
 
+**金额只在成功词邻域取（`domain/a11y/AmountPicker.kt`）**：无障碍页面上「第一个金额」经常不是这笔账
+——结果页同时渲染余额/可用额度/红包/立减。旧实现是全页 DFS 取首个匹配，错金额会静默入账（最贵的错误）。
+现在：先定位**成功词节点**（支付成功/付款成功/交易成功…），金额与商户只从这个节点的
+≤3 层邻域（`AmountPicker.MAX_NEIGHBOR_LEVEL`）里摘，候选按 `distance` 排序并**跳过
+非支付标签的同级上下文**（标签词表来自云控 `a11y.non_payment_labels`，不写在代码里；
+`AmountPicker.isNoise`，上下文 = 匹配点前 `CONTEXT_WINDOW` 个字符）；邻域里全是噪声时
+**宁可取不到金额（转待审），也不退回全页搜索**。
+
+**「不确定」不再静默丢弃**：AI 明确说「不是账」时，若本地有强交易证据（金额 + 支出/收入动词，
+`domain/notification/UncertainBillSignal.kt`，噪声词与动词表来自云控 `processor.uncertain_*`，代码里只有结构逻辑；词表为空 = 永不转待审），
+**落成待审记录并推确认通知**（`NotificationProcessor.reviewUncertain`，5 分钟同文本去重），
+不自动入账。判据仍是 AI，本地只负责「别把可能是账的扔掉」。
+
+**按包自适应准入（`domain/notification/AdaptivePackageAdmission.kt`）**：
+统计每个包近 30 天的「AI 调用次数 / 命中数」（只存计数，不存正文），
+**≥20 次调用且 0 命中**就不再把该包的通知交给 AI（线上约 19% 的调用来自这类纯广告推送：
+`com.follow.clash` 322 次 0 命中、淘宝 51 次全空…）。三条安全阀：样本门槛 20、窗口 30 天到期重算、
+静音期间本地仍跑 `UncertainBillSignal`，一出现金额+动词就**立刻放行**（真账不会被永久静音）。
+**词表兼容**：新键是纯增量可选键——旧 app 忽略（继续用内置），新 app 遇旧服务端缺键则用
+`assets/default_rules.json` 兜底。A11Y 渠道不受影响（线上 74/74 全命中，没有省这次调用的理由）。计数落 SharedPreferences
+（`data/notification/PrefsPackageAdmissionStore.kt`，每包 `attempts|successes|windowStart`，上限 200 包）。
+
+**健康态是三态，不是「开关开了就行」（`util/A11yLinkStatus.kt`）**：
+`AutomationHealth.accessibilityConnected` 由「静态开关 + 进程内连接标志 + 心跳」合成——
+国内 ROM 常在后台解绑无障碍，而系统设置里的开关**依然显示开启**，用户于是以为在记账、实际一条没记。
+`A11yHeartbeat` 在服务每次处理事件时写时间戳（节流 60s，30 分钟内有心跳即视为在线，
+覆盖「进程重启丢了静态标志但服务还活着」的窗口）。`accessibilityEnabled && !accessibilityConnected`
+即 `AutomationHealth.Item.ACCESSIBILITY_DISCONNECTED`：首页卡片文案改为「无障碍识别已失效，需重新开启」，
+权限页该项也不再是恒 `null`（从「需手动确认」改为可自动检测，并提示「关掉再打开一次」）。
+
 #### 踩坑（改这块前必读）
 
 - **金额分散在任意字段**：`EXTRA_TITLE/TEXT/BIG_TEXT/SUB_TEXT/INFO_TEXT` 都可能含金额，
@@ -274,6 +304,9 @@ A11Y 只采命中片段、不采整页）。**缺省 = `block`**（旧快照零�
 - **MIUI 测不了通知**：`adb shell cmd notification post` 不分发给 NLS，用 App 内测试按钮或真实通知。
   `MainActivity` 用 `BiometricPrompt` 必须继承 `FragmentActivity`。
 - **通知文本里的营销后缀要截断**（"点击领取…"），促销句式（花N得M / 0元兑）在调 AI 前拦。
+- **a11y 金额不能全页搜**：只认成功词邻域，否则余额/额度会被当成金额入账（见上文 AmountPicker）。
+- **无障碍「开关开着」≠ 服务活着**：ROM 解绑后开关仍是开的，必须靠连接标志 + 心跳判在线，
+  否则首页永远显示正常（见上文 `A11yLinkStatus`）。
 
 ---
 

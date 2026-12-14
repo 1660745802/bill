@@ -71,6 +71,8 @@ class NotificationRulesFallbackTest {
         assertNotNull(r.a11y?.cooldownMinutes, "a11y.cooldown_minutes")
         assertNotNull(r.a11y?.listPageKeywords, "a11y.list_page_keywords")
         assertNotNull(r.a11y?.listPageMinAmounts, "a11y.list_page_min_amounts")
+        // 本地词表键：兜底资产必须带（旧服务端不下发时，这是唯一来源）
+        assertNotNull(r.a11y?.nonPaymentLabels, "a11y.non_payment_labels")
         // sms / processor
         assertNotNull(r.smsRules?.spamKeywords, "sms.spam_keywords")
         assertNotNull(r.processor?.scoringWindowSeconds, "processor.scoring_window_seconds")
@@ -79,6 +81,10 @@ class NotificationRulesFallbackTest {
         assertNotNull(r.processor?.marketingCommaKeywords, "processor.marketing_comma_keywords")
         assertNotNull(r.processor?.maxAmountCents, "processor.max_amount_cents")
         assertNotNull(r.processor?.minAmountCents, "processor.min_amount_cents")
+        assertNotNull(r.processor?.uncertainNoiseKeywords, "processor.uncertain_noise_keywords")
+        assertNotNull(r.processor?.uncertainTransferVerbs, "processor.uncertain_transfer_verbs")
+        assertNotNull(r.processor?.uncertainIncomeVerbs, "processor.uncertain_income_verbs")
+        assertNotNull(r.processor?.uncertainExpenseVerbs, "processor.uncertain_expense_verbs")
     }
 
     @Test
