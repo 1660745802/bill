@@ -7,8 +7,10 @@ services:
         NPM_PROXY: ${NPM_PROXY:-}
     container_name: bill-app
     restart: unless-stopped
-    ports:
-      - "3000:3000"
+    # 宿主网络：容器内的 localhost 就是宿主机，AI_BASE_URL 里的
+    # http://localhost:3425/v1 这类本机服务（magpie 网关等，只绑 127.0.0.1）才能直通。
+    # 用了 host 网络就不能再写 ports:，app 直接监听宿主 PORT（0.0.0.0:3000）。
+    network_mode: host
     volumes:
       - ${BILL_DATA_DIR:-~/.bill}:/app/data
       # 通知规则内容真源：宿主改文件后重启容器即生效（只读挂载，容器内不可写）
