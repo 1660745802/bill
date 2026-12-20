@@ -1,8 +1,8 @@
 {
   "source": "GET /api/config/notification-rules → data（rules 已含代码派生 precheck、不含 testcases；meta 原样保留）",
   "version": 1,
-  "content_hash": "455a028f44b45b5e889726d14845851d1d10bf4d950d7338aec793f086157f4d",
-  "corpus_hash": "6f82051368f71c3be53a3d44bc0964b566d4012eb469fe8d7d4ca70760e8bfdb",
+  "content_hash": "cfbb714da2634385a9383a1f62491d88b3f4d58b9c9bd8d210113c5114ae34ea",
+  "corpus_hash": "580ddef5d9cfe186c4a595a4f03c144d8d20c546fc8a9bba01aeb25265705e9b",
   "rules": {
     "nls": {
       "payment_signal_regex": "[¥￥$]|RMB|CNY|人民币|元|支付|已付|付款|实付|付出|刷卡|收款|收入|到账|入账|转入|转出|转账|汇款|消费|交易|扣款|扣费|代扣|缴费|充值|提现|退款|退货|红包|余额|账单|还款|欠款|尾号|卡号|信用卡|储蓄卡|银行卡|收益|利息|分期|贷款|工资|薪资|报销",
@@ -615,6 +615,14 @@
           "pattern": "(?<![\\d.])(?:加入购物车|立即购买|去支付|确认订单|查看物流|再次购买|已签收|待发货|待收货|提交订单|交易已取消|申请售后|商家已接单|骑手已接单|骑士已接单|骑手已取货|骑士已取货|正在配送|配送中)(?![\\d.])|(?:订单|交易|购物车)[^，。！？]{0,24}(?:自动取消|超时未支付|超时关闭|自动关闭)|(?:订单|包裹|商品|外卖|快递|骑手|骑士)[^，。！？]{0,12}(?:已送达|已签收|配送中|即将送达|预计送达)",
           "flags": "",
           "desc": "强噪声（order_state）：命中即不调模型，即使文本里有金额"
+        },
+        {
+          "id": "precheck.share_link",
+          "tier": 0,
+          "type": "regex",
+          "pattern": "\\[链接\\]",
+          "flags": "",
+          "desc": "强噪声（share_link）：命中即不调模型，即使文本里有金额"
         },
         {
           "id": "precheck.spam_sms",

@@ -359,6 +359,17 @@ describe('classifyNotification · 噪声应被拦下', () => {
     const c = classifyNotification(text, 'nls')
     expect(c.reasons, `tier=${c.tier}`).not.toContain('order_state')
   })
+
+  it('微信好友分享的商品卡片要落到 share_link（不带交易动词、只有商品价）', () => {
+    for (const t of [
+      '儒宝 [链接] 22.39元 【正版】冬日美拉德赛特嘟嘟爆炸头小雀斑毛绒饰品挂件钥匙扣礼物 拼多多',
+      '儒宝 [链接] 388.9元 【酷绒鸟】羽绒服女短款2026冬装新款95白鸭绒加厚面包服连帽保暖外套【7天内发货】 拼多多',
+    ]) {
+      const c = classifyNotification(t, 'nls')
+      expect(shouldCallAi(c), `tier=${c.tier} reasons=${c.reasons}`).toBe(false)
+      expect(c.reasons, t).toContain('share_link')
+    }
+  })
 })
 
 describe('classifyNotification · 真实收入不得被新规则误杀', () => {
