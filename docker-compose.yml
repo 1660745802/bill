@@ -7,13 +7,10 @@ services:
         NPM_PROXY: ${NPM_PROXY:-}
     container_name: bill-app
     restart: unless-stopped
-    # 默认使用 bridge 网络隔离宿主机；如需访问宿主机本机 AI 网关（如 3425 端口），
-    # 请在 .env 中设置 AI_BASE_URL=http://host.docker.internal:3425/v1
-    # 并通过 AI_ALLOWED_HOSTS=host.docker.internal 显式放行。
-    ports:
-      - "${HOST_BIND:-0.0.0.0}:${PORT:-3000}:3000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    # 宿主网络：本机 AI 网关（如 127.0.0.1:3425 的 magpie 网关）仅监听回环地址，
+    # bridge 模式的 host.docker.internal 无法直通 127.0.0.1，因此保留 host 网络；
+    # 容器仍以非 root USER node 运行，且通过 AI_ALLOWED_HOSTS 限制内网访问范围。
+    network_mode: host
     volumes:
       - ${BILL_DATA_DIR:-~/.bill}:/app/data
       # 通知规则内容真源：宿主改文件后重启容器即生效（只读挂载，容器内不可写）
@@ -27,7 +24,7 @@ services:
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
       - TRUST_PROXY=${TRUST_PROXY:-false}
       - AI_BASE_URL=${AI_BASE_URL:-https://api.openai.com/v1}
-      - AI_ALLOWED_HOSTS=${AI_ALLOWED_HOSTS:-host.docker.internal}
+      - AI_ALLOWED_HOSTS=${AI_ALLOWED_HOSTS:-localhost,127.0.0.1,host.docker.internal}
       - AI_API_KEY=${AI_API_KEY:-}
       - AI_MODEL=${AI_MODEL:-gpt-4o-mini}
       - DB_PATH=/app/data/bill.db
