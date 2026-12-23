@@ -10,7 +10,7 @@
  * 仪表面恒为深色——真实仪表盘在日光下也是黑面。个性来自深色面板与浅色
  * 页面的对比和刻度结构，不来自「把整个 App 变暗」。
  */
-import { onMounted, computed } from 'vue'
+import { onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useClusterStore } from '@/stores/cluster'
 import { usePeriodStore } from '@/stores/period'
@@ -23,7 +23,17 @@ const router = useRouter()
 const cluster = useClusterStore()
 const period = usePeriodStore()
 
-onMounted(() => cluster.load())
+let freshTimer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  void cluster.load()
+  freshTimer = setInterval(() => cluster.tickFreshness(), 30_000)
+})
+onUnmounted(() => {
+  if (freshTimer) clearInterval(freshTimer)
+})
+watch(() => period.current, () => {
+  void cluster.load(true)
+})
 
 const ASSET_LABEL: Record<string, string> = {
   liquid: '活期', savings: '定期', investment: '投资',
@@ -101,13 +111,13 @@ const goExpense = () => router.push('/ledger?type=expense')
 <template>
   <!-- 宽屏：整块仪表面 -->
   <section class="bezel cluster" aria-label="仪表读数">
-    <!-- 读数 1 净资产 -->
-    <div class="bezel-cell cluster-c1">
+    <!-- 读数 1 净资产（点击读数 = 导航） -->
+    <div class="bezel-cell cluster-c1 cluster-clickable" role="link" tabindex="0" aria-label="查看资产全景" @click="goAssets" @keydown.enter.space.prevent="goAssets">
       <p class="readout-label">
         净资产
-        <button class="cluster-go" :aria-label="`查看资产全景`" @click="goAssets">
+        <span class="cluster-go" aria-hidden="true">
           <AppIcon name="chevronRight" :size="12" :stroke="2" />
-        </button>
+        </span>
       </p>
       <strong class="readout-value readout-lead" :class="{ 'readout-redline': cluster.netNegative }">
         <!-- 读数不可知（portfolio 加载失败）→ 显示「—」。宁可空着也不在
@@ -145,12 +155,12 @@ const goExpense = () => router.push('/ledger?type=expense')
     </div>
 
     <!-- 读数 2 储蓄率：量程 0–100%，目标 30% 有参照物 -->
-    <div class="bezel-cell cluster-c2">
+    <div class="bezel-cell cluster-c2 cluster-clickable" role="link" tabindex="0" aria-label="查看本月概览" @click="goOverview" @keydown.enter.space.prevent="goOverview">
       <p class="readout-label">
         储蓄率
-        <button class="cluster-go" :aria-label="`查看本月`" @click="goOverview">
+        <span class="cluster-go" aria-hidden="true">
           <AppIcon name="chevronRight" :size="12" :stroke="2" />
-        </button>
+        </span>
       </p>
       <strong class="readout-value" :class="savingsToneClass">{{ savingsText }}</strong>      <Gauge
         :pos="Math.max(0, Math.min(100, cluster.savingsRate))"
@@ -158,17 +168,17 @@ const goExpense = () => router.push('/ledger?type=expense')
         :target="30"
         target-label="目标 30%"
         min-label="0"
-        :max-label="dashboardMissing ? '本月结余 —' : `本月结余 ${reading(cluster.monthBalance)}`"
+        :max-label="dashboardMissing ? `${period.isCurrent ? '本月' : `${period.month}月`}结余 —` : `${period.isCurrent ? '本月' : `${period.month}月`}结余 ${reading(cluster.monthBalance)}`"
       />
     </div>
 
-    <!-- 读数 3 本月支出 vs 上月：量程 0–150%，红区 120% 起 -->
-    <div class="bezel-cell cluster-c3">
+    <!-- 读数 3 当期支出 vs 上月：量程 0–150%（−100% ~ +50%），红区 120%（+20%）起 -->
+    <div class="bezel-cell cluster-c3 cluster-clickable" role="link" tabindex="0" aria-label="查看支出账本" @click="goExpense" @keydown.enter.space.prevent="goExpense">
       <p class="readout-label">
-        本月支出
-        <button class="cluster-go" :aria-label="`查看账本`" @click="goExpense">
+        {{ period.isCurrent ? '本月支出' : `${period.month}月支出` }}
+        <span class="cluster-go" aria-hidden="true">
           <AppIcon name="chevronRight" :size="12" :stroke="2" />
-        </button>
+        </span>
       </p>
       <strong class="readout-value">
         <span class="val-full">{{ expenseText }}</span>
@@ -183,7 +193,7 @@ const goExpense = () => router.push('/ledger?type=expense')
         :red-start="120 / 1.5"
         :target="cluster.expenseChange != null ? 100 / 1.5 : null"
         :target-label="cluster.expenseChange != null ? '与上月持平' : undefined"
-        min-label="−50%"
+        min-label="−100%"
         max-label="+50%"
       />
       <p class="readout-sub" :class="{
@@ -349,8 +359,10 @@ const goExpense = () => router.push('/ledger?type=expense')
 }
 @media (max-width: 400px) {
   .cluster-c1 .readout-value { font-size: 0.875rem; }
-  .cluster-back { display: none; }
   .readout-label { font-size: 0.5625rem; letter-spacing: 0.06em; }
   .bezel-cell { padding: 0.625rem 0.5rem 0.5rem; }
 }
+.cluster-clickable { cursor: pointer; transition: background-color 0.13s; }
+.cluster-clickable:hover { background: var(--color-bezel-panel); }
+.cluster-clickable:focus-visible { outline: 2px solid var(--color-readout); outline-offset: -2px; }
 </style>

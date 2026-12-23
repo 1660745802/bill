@@ -167,7 +167,6 @@ const router = createRouter({
     { path: '/stats', redirect: '/ledger' },
     { path: '/analysis', redirect: '/ledger' },
     { path: '/dashboard', redirect: '/overview' },
-    { path: '/quick', redirect: '/' },
     { path: '/budget', redirect: '/me' },
     { path: '/goals', redirect: '/me' },
     { path: '/subscriptions', redirect: '/me' },

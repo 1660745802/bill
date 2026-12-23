@@ -121,7 +121,7 @@ class NotificationProcessor @Inject constructor(
                 appLogger.warn(
                     "NLS",
                     "解析失败，丢弃（不留待审）: reason=${outcome.reason} " +
-                        "pkg=${capture.packageName} text=${capture.fullText.take(30)}"
+                        "pkg=${capture.packageName} text=${AppLogger.redact(capture.fullText)}"
                 )
             }
             is ParseOutcome.AuthExpired -> captureArchive.captureAuthPending(capture)
@@ -230,8 +230,14 @@ class NotificationProcessor @Inject constructor(
         return outcome.recorded
     }
 
-    /** AI 有结果但信息不完整（或服务端未确认）→ 进待审池 + 发确认通知 */
+    /** AI 有结果但信息不完整（或服务端未确认）→ 进待审池 + 轻量上云 pending + 发确认通知 */
     private suspend fun insertPendingReview(candidate: ParsedTransaction) {
+        val clientId = autoClientId(
+            packageName = candidate.capture.packageName,
+            content = candidate.capture.fullText,
+            receivedAt = candidate.capture.receivedAt,
+            amountCents = candidate.amount,
+        )
         val recordId = notificationRecordDao.insert(
             NotificationRecordEntity(
                 packageName = candidate.capture.packageName,
@@ -242,15 +248,25 @@ class NotificationProcessor @Inject constructor(
                 parsedDescription = candidate.description ?: candidate.categoryName,
                 status = STATUS_PARSED,
                 // 自动提交可能已到达服务端但响应丢失；确认时复用同一个幂等键。
-                linkedClientId = autoClientId(
-                    packageName = candidate.capture.packageName,
-                    content = candidate.capture.fullText,
-                    receivedAt = candidate.capture.receivedAt,
-                    amountCents = candidate.amount,
-                ),
+                linkedClientId = clientId,
                 receivedAt = candidate.capture.receivedAt,
             )
         )
+        if (candidate.amount > 0) {
+            recordIntake.syncPendingReview(
+                clientId = clientId,
+                captured = CapturedNotification(
+                    packageName = candidate.capture.packageName,
+                    title = candidate.capture.title,
+                    content = candidate.capture.fullText,
+                    receivedAt = candidate.capture.receivedAt,
+                ),
+                amount = candidate.amount,
+                type = candidate.type,
+                categoryId = candidate.categoryId,
+                description = candidate.description ?: candidate.categoryName,
+            )
+        }
 
         val privacyMode = userPreferences.notificationPrivacy.first()
         NotificationHelper.showConfirmNotification(
@@ -259,6 +275,7 @@ class NotificationProcessor @Inject constructor(
             amount = candidate.amount.takeIf { it > 0 } ?: 0,
             description = candidate.description ?: candidate.categoryName,
             source = NotificationSourceMapping.friendlyName(candidate.capture.packageName, ruleSource.snapshot().sourceMapping),
+            type = candidate.type,
             privacyMode = privacyMode,
         )
     }
@@ -286,6 +303,12 @@ class NotificationProcessor @Inject constructor(
             appLogger.debug("NLS", "AI 判非账 → 待审，但同内容已在窗口内存在，跳过: pkg=${capture.packageName}")
             return
         }
+        val clientId = autoClientId(
+            packageName = capture.packageName,
+            content = capture.fullText,
+            receivedAt = capture.receivedAt,
+            amountCents = signal.amountCents,
+        )
         val recordId = notificationRecordDao.insert(
             NotificationRecordEntity(
                 packageName = capture.packageName,
@@ -295,15 +318,24 @@ class NotificationProcessor @Inject constructor(
                 parsedType = signal.type,
                 parsedDescription = null,
                 status = STATUS_PARSED,
-                linkedClientId = autoClientId(
-                    packageName = capture.packageName,
-                    content = capture.fullText,
-                    receivedAt = capture.receivedAt,
-                    amountCents = signal.amountCents,
-                ),
+                linkedClientId = clientId,
                 receivedAt = capture.receivedAt,
             )
         )
+        if (signal.amountCents > 0) {
+            recordIntake.syncPendingReview(
+                clientId = clientId,
+                captured = CapturedNotification(
+                    packageName = capture.packageName,
+                    title = capture.title,
+                    content = capture.fullText,
+                    receivedAt = capture.receivedAt,
+                ),
+                amount = signal.amountCents,
+                type = signal.type,
+                description = null,
+            )
+        }
         NotificationHelper.showConfirmNotification(
             context = context,
             recordId = recordId,
@@ -313,6 +345,7 @@ class NotificationProcessor @Inject constructor(
                 capture.packageName,
                 ruleSource.snapshot().sourceMapping,
             ),
+            type = signal.type,
             privacyMode = userPreferences.notificationPrivacy.first(),
         )
         appLogger.info(

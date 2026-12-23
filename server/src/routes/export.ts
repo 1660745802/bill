@@ -31,12 +31,32 @@ export async function exportRoutes(app: FastifyInstance): Promise<void> {
       .prepare('SELECT * FROM budgets WHERE user_id = ?')
       .all(userId)
 
+    const investments = db
+      .prepare('SELECT * FROM investments WHERE user_id = ?')
+      .all(userId)
+
+    const asset_snapshots = db
+      .prepare('SELECT * FROM asset_snapshots WHERE user_id = ?')
+      .all(userId)
+
+    const user_settings = db
+      .prepare('SELECT key, value, updated_at FROM user_settings WHERE user_id = ?')
+      .all(userId)
+
+    const ai_memories = db
+      .prepare('SELECT * FROM ai_memories WHERE user_id = ?')
+      .all(userId)
+
     const data = {
       exported_at: new Date().toISOString(),
       transactions,
       categories,
       accounts,
       budgets,
+      investments,
+      asset_snapshots,
+      user_settings,
+      ai_memories,
     }
 
     const filename = `export_${formatDate(new Date())}.json`
@@ -55,14 +75,19 @@ export async function exportRoutes(app: FastifyInstance): Promise<void> {
     let sql = `
       SELECT
         t.date,
+        t.time,
         t.type,
         t.amount,
         c.name AS category_name,
         a.name AS account_name,
-        t.description
+        ta.name AS target_account_name,
+        t.description,
+        t.tags,
+        t.source
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       LEFT JOIN accounts a ON t.account_id = a.id
+      LEFT JOIN accounts ta ON t.target_account_id = ta.id
       WHERE t.user_id = ? AND t.deleted_at IS NULL
     `
     const params: (string | number)[] = [userId]
@@ -80,11 +105,15 @@ export async function exportRoutes(app: FastifyInstance): Promise<void> {
 
     const rows = db.prepare(sql).all(...params) as Array<{
       date: string
+      time: string | null
       type: string
       amount: number
       category_name: string | null
       account_name: string | null
+      target_account_name: string | null
       description: string | null
+      tags: string | null
+      source: string | null
     }>
 
     const typeMap: Record<string, string> = {
@@ -94,15 +123,28 @@ export async function exportRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // CSV 内容构建
-    const header = '日期,类型,金额(元),分类,账户,描述'
+    const header = '日期,时间,类型,金额(元),分类,账户,转入账户,描述,标签,来源'
     const lines = rows.map((row) => {
       const date = row.date
+      const time = row.time || ''
       const type = typeMap[row.type] || row.type
       const amount = (row.amount / 100).toFixed(2)
       const category = escapeCsvField(row.category_name || '')
       const account = escapeCsvField(row.account_name || '')
+      const targetAccount = escapeCsvField(row.target_account_name || '')
       const description = escapeCsvField(row.description || '')
-      return `${date},${type},${amount},${category},${account},${description}`
+      let tagsText = ''
+      if (row.tags) {
+        try {
+          const parsed = JSON.parse(row.tags)
+          tagsText = Array.isArray(parsed) ? parsed.join(';') : row.tags
+        } catch {
+          tagsText = row.tags
+        }
+      }
+      const tags = escapeCsvField(tagsText)
+      const source = escapeCsvField(row.source || '')
+      return `${date},${time},${type},${amount},${category},${account},${targetAccount},${description},${tags},${source}`
     })
 
     // BOM + UTF-8

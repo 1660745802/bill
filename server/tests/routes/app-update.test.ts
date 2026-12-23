@@ -116,9 +116,10 @@ describe('App Update Routes', () => {
     // versionCode 是**数字比较**（10100 > 10000）；字符串比较会得出 "10100" < "9999"
     expect(body.data.latest_version_code).toBe(10100)
     expect(Object.keys(body.data).sort()).toEqual([
-      'apk_size', 'apk_url', 'changelog', 'force_update', 'has_update',
+      'apk_sha256', 'apk_size', 'apk_url', 'changelog', 'force_update', 'has_update',
       'latest_version', 'latest_version_code',
     ])
+    expect(body.data.apk_sha256).toMatch(/^[0-9a-f]{64}$/)
     // 无激活版本 / 版本不旧 → has_update=false
     const same = JSON.parse((await app.inject({ method: 'GET', url: '/api/app/update?versionCode=10100' })).payload)
     expect(same.data.has_update).toBe(false)
@@ -168,5 +169,20 @@ describe('App Update Routes', () => {
     )
     expect(ok.data.page_size).toBe(5)
     expect(ok.data.total).toBeGreaterThan(0)
+  })
+
+  it('未开启 TRUST_PROXY 时忽略伪造的 X-Forwarded-Host / X-Forwarded-Proto', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/app/update?versionCode=10000',
+      headers: {
+        host: 'bill.local:3000',
+        'x-forwarded-host': 'evil.attacker.test',
+        'x-forwarded-proto': 'https',
+      },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.payload)
+    expect(body.data.apk_url).toBe('http://bill.local:3000/updates/aibill-1.4.0.apk')
   })
 })

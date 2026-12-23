@@ -33,7 +33,7 @@ const TONE: Record<string, string> = {
       :class="over ? 'meter-over' : ''"
       :style="{
         width: Math.min(100, Math.max(0, percent)) + '%',
-        background: TONE[tone],
+        backgroundColor: TONE[tone],
       }"
     />
   </div>

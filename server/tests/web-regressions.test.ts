@@ -35,8 +35,10 @@ function harness() {
     '@/composables/useToast': { useToast: () => toast },
     '@/utils/date': { today: () => '2026-07-01' },
     '@/utils/uuid': { generateUUID: () => `test-id-${++sequence}` },
-    '@/stores/cluster': { useClusterStore: () => ({ load: vi.fn() }) },
-    '@/composables/useQuickEntry': { useQuickEntry: () => ({ state: vue.reactive({ open: false }), close: vi.fn() }) },
+    '@/stores/cluster': { useClusterStore: () => ({ load: vi.fn(), loadPortfolio: vi.fn() }) },
+    '@/stores/period': { usePeriodStore: () => ({ current: '2026-07', year: 2026, month: 7, isCurrent: true }) },
+    '@/composables/useInvestmentNav': { useInvestmentNav: () => ({ hasInvestment: vue.ref(false), refreshInvestmentNav: vi.fn(), resetInvestmentNav: vi.fn() }) },
+    '@/composables/useQuickEntry': { useQuickEntry: () => ({ state: vue.reactive({ open: false, savedSeq: 0 }), close: vi.fn(), notifySaved: vi.fn() }) },
   }
   function load(file: string, props: any = {}, emit = vi.fn()) {
     const filename = fileURLToPath(new URL(file, webRoot))

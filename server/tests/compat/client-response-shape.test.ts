@@ -275,27 +275,6 @@ describe('客户端响应形状（支持基线 ≥ 1.5.0）', () => {
         expect(typeof a.current_balance, 'current_balance 必须是数字').toBe('number')
       }
     })
-
-    it('budgets 的 id/category_id/amount/year/month 非空（旧 DTO 里有它）', async () => {
-      expectEnvelope(
-        (await app.inject({
-          method: 'POST',
-          url: '/api/budgets',
-          headers: authHeaders(token),
-          payload: { category_id: 0, amount: 100000, year: 2026, month: 10 } as never,
-        })).payload,
-        'budget create',
-      )
-      const list = expectEnvelope(
-        (await app.inject({ method: 'GET', url: '/api/budgets?year=2026&month=10', headers: authHeaders(token) })).payload,
-        'budgets',
-      ).data as { items: Array<Record<string, unknown>> }
-      for (const b of list.items) {
-        for (const k of ['id', 'category_id', 'amount', 'year', 'month']) {
-          expect(b[k], `budget.${k} 不能为 null`).not.toBeNull()
-        }
-      }
-    })
   })
 
   describe('认证与错误信封', () => {

@@ -435,6 +435,7 @@ private fun MonthlySummaryCard(
                 label = "日均支出",
                 value = AmountFormatter.toYuanDisplay(dailyAvg),
                 valueStyle = AmountTypography.Stat,
+                modifier = Modifier.weight(1f),
             )
             if (monthlyIncome > 0) {
                 StatCell(
@@ -443,6 +444,7 @@ private fun MonthlySummaryCard(
                     valueColor = MaterialTheme.semantic.income,
                     valueStyle = AmountTypography.Stat,
                     showDividerBefore = true,
+                    modifier = Modifier.weight(1f),
                 )
             }
             StatCell(
@@ -452,6 +454,7 @@ private fun MonthlySummaryCard(
                 else MaterialTheme.semantic.expense,
                 valueStyle = AmountTypography.Stat,
                 showDividerBefore = true,
+                modifier = Modifier.weight(1f),
             )
         }
     }

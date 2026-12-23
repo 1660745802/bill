@@ -56,55 +56,32 @@ describe('Admin Routes - 删除用户', () => {
 
   it('应能删除有订阅的用户（外键：subscriptions → categories/accounts）', async () => {
     const u = await makeUser('del_with_sub')
-    const sub = await app.inject({
-      method: 'POST',
-      url: '/api/subscriptions',
-      headers: authHeaders(u.token),
-      payload: {
-        name: 'Netflix',
-        amount: 1500,
-        cycle: 'monthly',
-        category_id: u.categoryId,
-        account_id: u.accountId,
-        start_date: '2026-01-01',
-      },
-    })
-    expect(JSON.parse(sub.payload).code).toBe(0)
+    const db = getDb()
+    db.prepare(
+      `INSERT INTO subscriptions (user_id, name, amount, cycle, category_id, account_id, start_date, status)
+       VALUES (?, 'Netflix', 1500, 'monthly', ?, ?, '2026-01-01', 'active')`,
+    ).run(u.id, u.categoryId, u.accountId)
 
     const r = await deleteUser(u.id)
     expect(r.status).toBe(200)
     expect(r.body.code).toBe(0)
-    const db = getDb()
     expect(db.prepare('SELECT id FROM users WHERE id = ?').get(u.id)).toBeUndefined()
     expect(db.prepare('SELECT id FROM subscriptions WHERE user_id = ?').get(u.id)).toBeUndefined()
   })
 
   it('应能删除有财务目标+目标进度+资产快照的用户（外键：financial_goals → accounts）', async () => {
     const u = await makeUser('del_with_goal')
+    const db = getDb()
 
-    const goal = await app.inject({
-      method: 'POST',
-      url: '/api/goals',
-      headers: authHeaders(u.token),
-      payload: {
-        name: '存钱买相机',
-        type: 'saving',
-        target_amount: 500000,
-        linked_account_id: u.accountId,
-      },
-    })
-    const goalId = JSON.parse(goal.payload).data.id
-    expect(goalId).toBeDefined()
-
-    await app.inject({
-      method: 'POST',
-      url: `/api/goals/${goalId}/progress`,
-      headers: authHeaders(u.token),
-      payload: { amount: 10000 },
-    })
+    const goalInfo = db
+      .prepare(
+        `INSERT INTO financial_goals (user_id, name, type, target_amount, linked_account_id)
+         VALUES (?, '存钱买相机', 'saving', 500000, ?)`,
+      )
+      .run(u.id, u.accountId)
+    const goalId = Number(goalInfo.lastInsertRowid)
+    db.prepare("INSERT INTO goal_progress (goal_id, amount, snapshot_date) VALUES (?, 10000, '2026-10-01')").run(goalId)
     // 造一条快照行，用来验证删用户时 asset_snapshots 也跟着清掉。
-    // 走现役的 `PUT /api/assets/snapshots`——旧的 `POST /api/assets/snapshot`
-    // 已随 deprecated 端点删除（无任何客户端调用过）。
     await app.inject({
       method: 'PUT',
       url: '/api/assets/snapshots',
@@ -112,7 +89,6 @@ describe('Admin Routes - 删除用户', () => {
       payload: { items: [{ account_id: u.accountId, balance: 1000 }] },
     })
 
-    const db = getDb()
     expect(db.prepare('SELECT COUNT(*) c FROM goal_progress WHERE goal_id = ?').get(goalId).c).toBe(1)
     expect(db.prepare('SELECT COUNT(*) c FROM asset_snapshots WHERE user_id = ?').get(u.id).c).toBeGreaterThan(0)
 
@@ -130,18 +106,17 @@ describe('Admin Routes - 删除用户', () => {
 
   it('应能删除有交易+分类+账户+预算+记忆的用户', async () => {
     const u = await makeUser('del_full')
+    const db = getDb()
     await app.inject({
       method: 'POST',
       url: '/api/transactions',
       headers: authHeaders(u.token),
       payload: { items: [{ type: 'expense', amount: 3200, date: '2026-07-02', description: '午饭', category_id: u.categoryId, account_id: u.accountId }] },
     })
-    await app.inject({
-      method: 'POST',
-      url: '/api/budgets',
-      headers: authHeaders(u.token),
-      payload: { category_id: 0, amount: 200000, year: 2026, month: 7 },
-    })
+    db.prepare(
+      `INSERT INTO budgets (user_id, category_id, amount, year, month)
+       VALUES (?, 0, 200000, 2026, 7)`,
+    ).run(u.id)
     await app.inject({
       method: 'POST',
       url: '/api/memories',
@@ -151,7 +126,6 @@ describe('Admin Routes - 删除用户', () => {
 
     const r = await deleteUser(u.id)
     expect(r.status).toBe(200)
-    const db = getDb()
     expect(db.prepare('SELECT id FROM transactions WHERE user_id = ?').get(u.id)).toBeUndefined()
     expect(db.prepare('SELECT id FROM budgets WHERE user_id = ?').get(u.id)).toBeUndefined()
     expect(db.prepare('SELECT id FROM ai_memories WHERE user_id = ?').get(u.id)).toBeUndefined()

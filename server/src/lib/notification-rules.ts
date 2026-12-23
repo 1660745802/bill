@@ -648,10 +648,10 @@ export function payloadHash(payload: RulesFile): string {
 export function selfTestTestcases(rules: RulesFile, testcases?: RuleTestcase[]): void {
   const list = testcases ?? rules.testcases ?? []
   for (const tc of list) {
-    const c = classifyNotification(tc.text)
+    const c = classifyNotification(tc.text, tc.channel ?? 'manual')
     if (c.tier !== tc.expect_tier) {
       const msg =
-        `规则 testcases 自检失败：case ${tc.id} 期望 tier=${tc.expect_tier} ` +
+        `规则 testcases 自检失败：case ${tc.id} (channel=${tc.channel ?? 'manual'}) 期望 tier=${tc.expect_tier} ` +
         `实际 tier=${c.tier}（text=${JSON.stringify(tc.text)}）`
       console.error(`[notification-rules] ${msg}`)
       throw new Error(msg)
@@ -750,15 +750,29 @@ export function publishRulesFromFile(db: Db, path: string): PublishResult {
  * 从 `routes/notification-rules.ts` 挪到这里：`routes/ai.ts` 不应 import 另一个 route
  * （route → route 是分层倒挂）。
  */
+let cachedSourceMapping: { db: Db; key: string; map: Record<string, string> } | null = null
+
 export function getSourceMapping(db: Db = getDb()): Record<string, string> {
+  const meta = db
+    .prepare('SELECT id, content_hash FROM notification_rules WHERE is_active = 1 ORDER BY id DESC LIMIT 1')
+    .get() as { id: number; content_hash: string | null } | undefined
+  if (!meta) return {}
+  const cacheKey = `${meta.id}:${meta.content_hash ?? ''}`
+  if (cachedSourceMapping && cachedSourceMapping.db === db && cachedSourceMapping.key === cacheKey) {
+    return cachedSourceMapping.map
+  }
   const row = db
-    .prepare('SELECT rules FROM notification_rules WHERE is_active = 1 ORDER BY id DESC LIMIT 1')
-    .get() as { rules: string } | undefined
+    .prepare('SELECT rules FROM notification_rules WHERE id = ?')
+    .get(meta.id) as { rules: string } | undefined
   if (!row) return {}
   try {
     const rules = JSON.parse(row.rules)
     const m = rules?.source_mapping
-    if (m && typeof m === 'object' && !Array.isArray(m)) return m as Record<string, string>
+    if (m && typeof m === 'object' && !Array.isArray(m)) {
+      const map = m as Record<string, string>
+      cachedSourceMapping = { db, key: cacheKey, map }
+      return map
+    }
   } catch {
     // 规则损坏时视为无映射：`merchant` 回落正文抽取，不让它阻断解析
   }

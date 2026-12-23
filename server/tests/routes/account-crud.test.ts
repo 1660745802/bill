@@ -109,7 +109,7 @@ describe('账户的增加与删除', () => {
     expect(txns.some((t) => t.description === '保留我')).toBe(true)
   })
 
-  it('删除账户会清掉它的余额快照和持仓（派生数据不留在已删账户名下）', async () => {
+  it('删除账户后活跃持仓不可见，还原账户后持仓无损恢复', async () => {
     const created = JSON.parse((await post('/api/accounts', {
       name: '带持仓的', type: 'other', asset_type: 'investment',
     })).payload).data
@@ -121,7 +121,14 @@ describe('账户的增加与删除', () => {
     const holdings = JSON.parse((await app.inject({
       method: 'GET', url: '/api/investments', headers: authHeaders(token),
     })).payload).data.items as any[]
-    expect(holdings.some((h) => h.account_id === created.id)).toBe(false)
+    expect(holdings.some((h) => h.accountId === created.id)).toBe(false)
+
+    // 还原账户 → 持仓应一并无损恢复
+    await post(`/api/accounts/${created.id}/restore`, {})
+    const restoredHoldings = JSON.parse((await app.inject({
+      method: 'GET', url: '/api/investments', headers: authHeaders(token),
+    })).payload).data.items as any[]
+    expect(restoredHoldings.some((h) => h.accountId === created.id)).toBe(true)
   })
 
   it('删除后可以还原', async () => {

@@ -21,6 +21,8 @@ scope = `ui|network|db|auth|transaction|ai|sync|notification|stats|widget|gradle
 
 ### 版本号是硬规矩
 
+**版本格式**：`versionName = "<major>.<minor>.<YYMMDDHH>"`（年+月+日+时，如 `2.0.26122321`），`versionCode = YYMMDDHH`（如 `26122321`，保证在 32 位整型内严格递增）。
+
 **默认不动 `versionCode` / `versionName`。** 只有维护者明确说「发版」才改，
 改前必须把打算用的版本号发给维护者确认；「可以 / ok」这类回答**不构成授权**。
 bump 单独提 `chore: bump versionCode X → Y`，不要夹在 fix/feat 里。

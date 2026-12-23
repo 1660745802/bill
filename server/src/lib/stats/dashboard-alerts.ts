@@ -77,19 +77,36 @@ export function buildDashboardAlerts(
   }
 
   // === 7. 最近流水(5笔) ===
-  const recent_transactions = db
-    .prepare(
-      `SELECT t.id, t.type, t.amount, t.description, t.date, t.time,
-              c.name as category_name, c.icon as category_icon,
-              a.name as account_name, a.icon as account_icon
-       FROM transactions t
-       LEFT JOIN categories c ON t.category_id = c.id
-       LEFT JOIN accounts a ON t.account_id = a.id
-       WHERE t.user_id = ? AND t.status = 'confirmed' AND t.deleted_at IS NULL
-       ORDER BY t.date DESC, t.created_at DESC
-       LIMIT 5`,
-    )
-    .all(userId)
+  // 处于当月时保持原语义（全局最近 5 笔）；查看历史月份时只展示该月内最近 5 笔。
+  const isCurrentMonth = today >= startDate && today <= endDate
+  const recent_transactions = isCurrentMonth
+    ? db
+        .prepare(
+          `SELECT t.id, t.type, t.amount, t.description, t.date, t.time,
+                  c.name as category_name, c.icon as category_icon,
+                  a.name as account_name, a.icon as account_icon
+           FROM transactions t
+           LEFT JOIN categories c ON t.category_id = c.id
+           LEFT JOIN accounts a ON t.account_id = a.id
+           WHERE t.user_id = ? AND t.status = 'confirmed' AND t.deleted_at IS NULL
+           ORDER BY t.date DESC, t.created_at DESC
+           LIMIT 5`,
+        )
+        .all(userId)
+    : db
+        .prepare(
+          `SELECT t.id, t.type, t.amount, t.description, t.date, t.time,
+                  c.name as category_name, c.icon as category_icon,
+                  a.name as account_name, a.icon as account_icon
+           FROM transactions t
+           LEFT JOIN categories c ON t.category_id = c.id
+           LEFT JOIN accounts a ON t.account_id = a.id
+           WHERE t.user_id = ? AND t.status = 'confirmed' AND t.deleted_at IS NULL
+             AND t.date BETWEEN ? AND ?
+           ORDER BY t.date DESC, t.created_at DESC
+           LIMIT 5`,
+        )
+        .all(userId, startDate, endDate)
 
   // === 8. 订阅到期提醒 ===
   const todayStrLocal = todayStr()

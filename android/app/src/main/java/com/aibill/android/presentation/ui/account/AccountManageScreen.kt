@@ -147,7 +147,8 @@ fun AccountManageScreen(
             showType = false,
             onDismiss = { editAccount = null },
             onConfirm = { name, _, icon, balance ->
-                viewModel.updateAccount(acct.id, name, icon, balance)
+                val changedBalance = balance.takeIf { it != acct.currentBalance }
+                viewModel.updateAccount(acct.id, name, icon, changedBalance)
                 editAccount = null
             }
         )

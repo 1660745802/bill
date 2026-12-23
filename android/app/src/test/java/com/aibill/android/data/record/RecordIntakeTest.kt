@@ -339,8 +339,8 @@ class RecordIntakeTest {
     }
 
     @Test
-    @DisplayName("回执隐私档：AI 自动读用户偏好，弹窗确认写死 false")
-    fun `auto reads privacy preference while confirm hardcodes false`() = runTest {
+    @DisplayName("回执隐私档：AI 自动与弹窗确认回执均遵循用户隐私偏好")
+    fun `auto and confirm receipts both respect notificationPrivacy preference`() = runTest {
         every { userPreferences.notificationPrivacy } returns flowOf(true)
         val privacy = slot<Boolean>()
         every {
@@ -353,7 +353,7 @@ class RecordIntakeTest {
         assertTrue(privacy.captured, "AI 自动入账必须读隐私档")
 
         intake.intake(confirmIntent())
-        assertFalse(privacy.captured, "弹窗确认回执隐私档写死 false")
+        assertTrue(privacy.captured, "弹窗确认回执同样必须遵循隐私档，避免锁屏泄露金额")
     }
 
     @Test

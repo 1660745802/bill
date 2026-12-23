@@ -2,7 +2,7 @@
   "source": "GET /api/config/notification-rules → data（rules 已含代码派生 precheck、不含 testcases；meta 原样保留）",
   "version": 1,
   "content_hash": "cfbb714da2634385a9383a1f62491d88b3f4d58b9c9bd8d210113c5114ae34ea",
-  "corpus_hash": "580ddef5d9cfe186c4a595a4f03c144d8d20c546fc8a9bba01aeb25265705e9b",
+  "corpus_hash": "ae9364445b1b5178a6ab17658adc384bfc69ae82294f146eef6c9ea991bc5bf5",
   "rules": {
     "nls": {
       "payment_signal_regex": "[¥￥$]|RMB|CNY|人民币|元|支付|已付|付款|实付|付出|刷卡|收款|收入|到账|入账|转入|转出|转账|汇款|消费|交易|扣款|扣费|代扣|缴费|充值|提现|退款|退货|红包|余额|账单|还款|欠款|尾号|卡号|信用卡|储蓄卡|银行卡|收益|利息|分期|贷款|工资|薪资|报销",

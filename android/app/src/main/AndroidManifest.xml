@@ -14,13 +14,13 @@
          （平板 / ChromeOS）上被判定为不兼容。声明为不需要即可，短信渠道自然降级。 -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
-    <!-- PR 安全加固：仅同签名 App 可调用 ExternalActionReceiver 静默入账，
-         避免第三方伪造 Intent 任意记账（auto_confirm=true 路径）。
-         仅"打开 App 记账页"分支（auto_confirm=false）保留对任意调用方开放。 -->
+    <!-- PR 安全加固：仅同签名 App 可调用 ExternalAutoRecordReceiver 静默入账，
+         由 AMS 在广播派发时强制鉴权（避免 BroadcastReceiver 内 Binder.getCallingUid 无效）。
+         权限名使用 ${applicationId} 前缀，避免 debug/release 共存冲突。 -->
     <permission
-        android:name="com.aibill.android.permission.QUICK_RECORD"
+        android:name="${applicationId}.permission.QUICK_RECORD"
         android:protectionLevel="signature" />
-    <uses-permission android:name="com.aibill.android.permission.QUICK_RECORD" />
+    <uses-permission android:name="${applicationId}.permission.QUICK_RECORD" />
 
     <application
         android:name=".AiBillApp"
@@ -73,7 +73,11 @@
         <service
             android:name=".service.QuickEntryService"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="persistent_quick_entry_notification" />
+        </service>
 
         <!-- 支付页面无障碍识别服务 -->
         <service
@@ -150,16 +154,22 @@
             </intent-filter>
         </receiver>
 
-        <!-- 外部 Intent 接收器 (Tasker/快捷指令)
-         - 非 auto_confirm：打开 App 记账页（任意调用方可用）
-         - auto_confirm=true（静默入账）：运行时在 ExternalActionReceiver 内
-                                  检查调用方是否持有 signature 权限，
-                                  仅同签名 App 可调用。 -->
+        <!-- 外部 Intent 接收器 (Tasker/快捷指令)：仅打开记账页，不直接写账单 -->
         <receiver
             android:name=".service.ExternalActionReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.aibill.ACTION_QUICK_RECORD" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 外部静默入账接收器：由 AMS 强制校验同签名权限 ${applicationId}.permission.QUICK_RECORD -->
+        <receiver
+            android:name=".service.ExternalAutoRecordReceiver"
+            android:exported="true"
+            android:permission="${applicationId}.permission.QUICK_RECORD">
+            <intent-filter>
+                <action android:name="com.aibill.ACTION_QUICK_RECORD_AUTO" />
             </intent-filter>
         </receiver>
 

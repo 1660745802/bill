@@ -108,11 +108,16 @@ function failToManual(msg: string) {
   showManual.value = true
 }
 
+let confirmSubmissions: Array<{ signature: string; clientId: string }> = []
+let manualSubmission: { signature: string; clientId: string } | null = null
+
 function reset() {
   parsedItems.value = []
   input.value = ''
   error.value = ''
   showManual.value = false
+  confirmSubmissions = []
+  manualSubmission = null
   sessionStorage.removeItem(QUICK_DRAFT_KEY)
   nextTick(() => textarea.value && (textarea.value.style.height = '84px'))
 }
@@ -120,12 +125,15 @@ function reset() {
 async function handleConfirm(items: any[]) {
   if (confirming.value) return
   confirming.value = true
+  error.value = ''
   try {
-    await api.post('/transactions', {
-      items: items.map(item => ({
-        client_id: generateUUID(),
-        client_type: 'web',
-        source: 'ai',
+    const rawInput = input.value
+    const payloadItems = items.map((item, idx) => {
+      const base = {
+        client_type: 'web' as const,
+        source: 'ai' as const,
+        source_detail: rawInput || undefined,
+        ai_raw_input: rawInput || undefined,
         type: item.type,
         amount: item.amount,
         category_id: item.category_id,
@@ -134,12 +142,22 @@ async function handleConfirm(items: any[]) {
         description: item.description,
         date: item.date,
         tags: item.tags || undefined,
-      })),
+      }
+      const sig = JSON.stringify(base)
+      const prev = confirmSubmissions[idx]
+      const clientId = prev && prev.signature === sig ? prev.clientId : generateUUID()
+      confirmSubmissions[idx] = { signature: sig, clientId }
+      return { ...base, client_id: clientId }
     })
+    const { data } = await api.post('/transactions', { items: payloadItems })
+    if (data.code !== 0) {
+      error.value = data.message || '保存失败'
+      return
+    }
     reset()
     toast.success(`已记 ${items.length} 笔`)
     cluster.load(true) // 顶部读数必须立刻跟上
-    // 弹层不关：连着记第二笔（早歺/咖啡/地铁）是常见用法，
+    // 弹层不关：连着记第二笔（早餐/咖啡/地铁）是常见用法，
     // 但焦点必须回到输入框，否则用户得再点一次才能接着打。
     nextTick(() => textarea.value?.focus())
     emit('saved')
@@ -151,28 +169,42 @@ async function handleConfirm(items: any[]) {
 }
 
 async function handleManual(item: any) {
+  if (confirming.value) return
+  confirming.value = true
+  error.value = ''
   try {
-    await api.post('/transactions', {
-      items: [{
-        client_id: generateUUID(),
-        client_type: 'web',
-        source: 'manual',
-        type: item.type,
-        amount: item.amount,
-        category_id: item.category_id,
-        account_id: item.account_id || undefined,
-        target_account_id: item.target_account_id || undefined,
-        description: item.description,
-        date: item.date,
-        tags: item.tags || undefined,
-      }],
+    const base = {
+      client_type: 'web' as const,
+      source: 'manual' as const,
+      type: item.type,
+      amount: item.amount,
+      category_id: item.category_id,
+      account_id: item.account_id || undefined,
+      target_account_id: item.target_account_id || undefined,
+      description: item.description,
+      date: item.date,
+      tags: item.tags || undefined,
+    }
+    const sig = JSON.stringify(base)
+    const clientId = manualSubmission && manualSubmission.signature === sig
+      ? manualSubmission.clientId
+      : generateUUID()
+    manualSubmission = { signature: sig, clientId }
+    const { data } = await api.post('/transactions', {
+      items: [{ ...base, client_id: clientId }],
     })
+    if (data.code !== 0) {
+      error.value = data.message || '保存失败'
+      return
+    }
     reset()
     toast.success('记账成功')
     cluster.load(true)
     emit('saved')
   } catch (e: any) {
     error.value = e.response?.data?.message || '保存失败'
+  } finally {
+    confirming.value = false
   }
 }
 
@@ -184,7 +216,7 @@ defineExpose({ restoreDraft })
     :show="true"
     aria-label="记一笔"
     size="lg"
-    :dismissible="true"
+    :dismissible="!loading && !confirming"
     @close="emit('close')"
   >
     <template #header>
@@ -196,6 +228,10 @@ defineExpose({ restoreDraft })
       </div>
     </template>
 
+    <div v-if="error" class="mb-3">
+      <Notice tone="danger" closable @close="error = ''">{{ error }}</Notice>
+    </div>
+
     <!-- 解析结果出来之前：只有输入区 -->
     <template v-if="!parsedItems.length && !showManual">
       <div class="qe-composer">
@@ -204,7 +240,7 @@ defineExpose({ restoreDraft })
           v-model="input"
           rows="3"
           class="qe-textarea"
-          placeholder="午饭 32，打车 15"
+          placeholder="午饭 32 微信"
           :disabled="loading"
           @input="autoGrow(); saveDraft()"
           @keydown="onKeydown"
@@ -223,10 +259,6 @@ defineExpose({ restoreDraft })
         </div>
       </div>
 
-      <div v-if="error" class="mt-3">
-        <Notice tone="danger">{{ error }}</Notice>
-      </div>
-
       <div class="scroll-x qe-phrases">
         <button
           v-for="p in QUICK_PHRASES"
@@ -239,19 +271,21 @@ defineExpose({ restoreDraft })
     </template>
 
     <!-- 解析结果：确认卡片接管 -->
-    <ConfirmCards
-      v-else-if="parsedItems.length"
-      :items="parsedItems"
-      @confirm="handleConfirm"
-      @cancel="reset()"
-    />
+    <fieldset v-else-if="parsedItems.length" :disabled="confirming" :aria-busy="confirming" class="min-w-0">
+      <ConfirmCards
+        :items="parsedItems"
+        @confirm="handleConfirm"
+        @cancel="!confirming && reset()"
+      />
+    </fieldset>
 
     <!-- 手动兜底 -->
     <ManualForm
       v-else
       :initial-description="input"
+      :loading="confirming"
       @submit="handleManual"
-      @cancel="reset()"
+      @cancel="!confirming && reset()"
     />
   </BaseModal>
 </template>

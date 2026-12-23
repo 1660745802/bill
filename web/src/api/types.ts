@@ -56,6 +56,8 @@ export interface Transaction {
   status: 'confirmed' | 'pending'
   /** 记账来源：manual / ai / import_csv / app_notification / ocr / subscription */
   source: string
+  /** 来源详情（如通知渠道名 / 商户名，可空） */
+  source_detail?: string | null
   deleted_at: string | null
 
   /* ↓ 以下来自 LEFT JOIN，关联对象不存在时为 null ↓ */

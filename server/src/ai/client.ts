@@ -2,7 +2,7 @@
  * LLM 客户端封装
  * 统一调用 OpenAI 兼容接口，支持超时和错误处理
  */
-import { config } from '../config.js'
+import { config, validateAiBaseUrl } from '../config.js'
 import { getDb } from '../db/index.js'
 
 interface ChatMessage {
@@ -76,11 +76,16 @@ export async function chatCompletion(
     throw new AiError('AI_KEY_MISSING', 'AI API Key 未配置，请在设置中填写')
   }
 
+  const baseCheck = validateAiBaseUrl(aiConfig.baseUrl)
+  if (!baseCheck.ok) {
+    throw new AiError('AI_CONFIG_INVALID', baseCheck.message)
+  }
+
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    const response = await fetch(`${aiConfig.baseUrl}/chat/completions`, {
+    const response = await fetch(`${baseCheck.url}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

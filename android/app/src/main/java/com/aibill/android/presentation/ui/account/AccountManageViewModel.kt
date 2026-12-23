@@ -54,10 +54,10 @@ class AccountManageViewModel @Inject constructor(
         }
     }
 
-    fun updateAccount(id: Int, name: String, icon: String, initialBalance: Int) {
+    fun updateAccount(id: Int, name: String, icon: String, currentBalance: Int? = null) {
         viewModelScope.launch {
             when (val result = accountRepository.updateAccount(
-                id = id, name = name, icon = icon, initialBalance = initialBalance,
+                id = id, name = name, icon = icon, currentBalance = currentBalance,
             )) {
                 is Result.Success -> _toastMessage.value = "更新成功"
                 is Result.Error -> _toastMessage.value = "更新失败: ${result.message}"

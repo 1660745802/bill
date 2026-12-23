@@ -249,13 +249,26 @@ export function setManualBalance(
     const effectiveActive = opts?.requireActive ?? owned.is_active
     if (effectiveActive !== 1) throw new BalanceWriteRejected('inactive', accountId)
 
-    // 基准线 = 此刻已存在的最大流水 id。之后新建的才参与加减。
-    const maxId = (db
-      .prepare('SELECT COALESCE(MAX(id), 0) m FROM transactions WHERE user_id = ?')
-      .get(userId) as { m: number }).m
+    // 区分「历史补录」与「当前/最新余额校准」：
+    // 若该账户已有更新日期的快照（date < latest），说明用户在补录历史采样点，
+    // 只写 asset_snapshots 供历史曲线使用，绝不能拿历史余额覆盖实时 accounts.balance
+    // 或推进 balance_as_of_txn_id（否则会静默抹掉补录日之后的全部流水变化）。
+    const latestRow = db
+      .prepare(
+        'SELECT MAX(snapshot_date) AS latest FROM asset_snapshots WHERE user_id = ? AND account_id = ?',
+      )
+      .get(userId, accountId) as { latest: string | null } | undefined
+    const isHistoricalBackfill = latestRow?.latest != null && date < latestRow.latest
 
-    db.prepare('UPDATE accounts SET balance = ?, balance_as_of_txn_id = ? WHERE id = ? AND user_id = ?')
-      .run(value, maxId, accountId, userId)
+    if (!isHistoricalBackfill) {
+      // 基准线 = 此刻已存在的最大流水 id。之后新建的才参与加减。
+      const maxId = (db
+        .prepare('SELECT COALESCE(MAX(id), 0) m FROM transactions WHERE user_id = ?')
+        .get(userId) as { m: number }).m
+
+      db.prepare('UPDATE accounts SET balance = ?, balance_as_of_txn_id = ? WHERE id = ? AND user_id = ?')
+        .run(value, maxId, accountId, userId)
+    }
 
     db.prepare(
       `INSERT INTO asset_snapshots (user_id, account_id, balance, snapshot_date, source)

@@ -69,6 +69,63 @@ async function handleChangePassword() {
 // 数据管理
 const showData = ref(false)
 
+// AI 记账偏好（对应服务端 ai_memories，解析与问答主流程实时注入）
+interface AiMemoryItem {
+  id: number
+  content: string
+  category: string
+  is_active: number
+}
+const showMemories = ref(false)
+const memories = ref<AiMemoryItem[]>([])
+const memoriesLoaded = ref(false)
+const memoryInput = ref('')
+const memorySaving = ref(false)
+
+async function toggleMemories() {
+  showMemories.value = !showMemories.value
+  if (showMemories.value && !memoriesLoaded.value) {
+    await fetchMemories()
+  }
+}
+
+async function fetchMemories() {
+  try {
+    const { data } = await api.get('/memories')
+    if (data.code === 0) {
+      memories.value = data.data.items ?? []
+      memoriesLoaded.value = true
+    }
+  } catch { /* 提示见拦截器 */ }
+}
+
+async function addMemory() {
+  const content = memoryInput.value.trim()
+  if (!content || memorySaving.value) return
+  memorySaving.value = true
+  try {
+    const { data } = await api.post('/memories', { content, category: 'preference' })
+    if (data.code === 0) {
+      memoryInput.value = ''
+      toast.success('已添加 AI 记账偏好')
+      await fetchMemories()
+    } else {
+      toast.error(data.message || '添加失败')
+    }
+  } catch { /* 提示见拦截器 */ }
+  finally { memorySaving.value = false }
+}
+
+async function deleteMemory(id: number) {
+  try {
+    const { data } = await api.delete(`/memories/${id}`)
+    if (data.code === 0) {
+      memories.value = memories.value.filter((m) => m.id !== id)
+      toast.success('已删除偏好')
+    }
+  } catch { /* 提示见拦截器 */ }
+}
+
 async function handleLogout() {
   const ok = await confirm({
     title: '退出登录',
@@ -169,6 +226,56 @@ const initial = computed(() =>
         </div>
       </div>
 
+      <!-- 折叠区：AI 记账偏好（注入解析与问答 prompt） -->
+      <div class="surface surface-flush">
+        <button
+          type="button"
+          class="fold-head"
+          :aria-expanded="showMemories"
+          @click="toggleMemories"
+        >
+          <span class="tx-icon text-ink-2"><AppIcon name="spark" :size="16" /></span>
+          <span class="flex-1 text-left text-sm font-semibold text-ink-1">AI 记账偏好</span>
+          <AppIcon
+            name="chevronDown"
+            :size="16"
+            class="chev-link transition-transform"
+            :class="showMemories ? 'rotate-180' : ''"
+          />
+        </button>
+        <div v-if="showMemories" class="fold-body space-y-3">
+          <p class="text-[11px] text-ink-3">
+            告诉 AI 你的个人习惯（如「星巴克算餐饮」「招行尾号1234是主卡」），解析与问答时会自动参考。
+          </p>
+          <form class="flex gap-2" @submit.prevent="addMemory">
+            <input
+              v-model="memoryInput"
+              type="text"
+              maxlength="200"
+              class="field flex-1"
+              placeholder="输入一条记账习惯或规则…"
+              :disabled="memorySaving"
+            />
+            <button
+              type="submit"
+              class="btn btn-primary btn-sm shrink-0"
+              :disabled="memorySaving || !memoryInput.trim()"
+            >{{ memorySaving ? '保存中…' : '添加' }}</button>
+          </form>
+          <div v-if="memories.length" class="sheet">
+            <div v-for="m in memories" :key="m.id" class="sheet-row">
+              <span class="flex-1 min-w-0 text-sm text-ink-1 break-words">{{ m.content }}</span>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm shrink-0"
+                @click="deleteMemory(m.id)"
+              >删除</button>
+            </div>
+          </div>
+          <p v-else-if="memoriesLoaded" class="text-xs text-ink-3">还没有自定义偏好</p>
+        </div>
+      </div>
+
       <!-- 折叠区：数据管理 -->
       <div class="surface surface-flush">
         <button
@@ -192,7 +299,7 @@ const initial = computed(() =>
               <span class="tx-icon text-ink-2"><AppIcon name="download" :size="16" /></span>
               <div class="flex-1 min-w-0 text-left">
                 <p class="text-sm text-ink-1">导出 JSON</p>
-                <p class="text-[11px] text-ink-3">全量备份，含所有账户、交易与设置。</p>
+                <p class="text-[11px] text-ink-3">全量备份，含账户、交易、持仓、快照、偏好与 AI 记忆。</p>
               </div>
             </button>
             <button type="button" class="sheet-row sheet-row-click" @click="exportCsv">

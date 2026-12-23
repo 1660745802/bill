@@ -50,31 +50,33 @@ export function loadHoldings(db: Db, userId: number): Holding[] {
   return rows.map(toHolding)
 }
 
-/** 每个代码的最新一条行情。取不到就不放进 Map（调用方据此把市值置 null） */
+/** 每个代码的最新一条行情（单次窗口函数查询，替代 N+1 循环）。取不到就不放进 Map */
 export function loadLatestQuotes(db: Db, codes: string[]): Map<string, QuoteLite> {
   const map = new Map<string, QuoteLite>()
-  if (codes.length === 0) return map
-  const stmt = db.prepare(
+  const uniqueCodes = [...new Set(codes)]
+  if (uniqueCodes.length === 0) return map
+  const placeholders = uniqueCodes.map(() => '?').join(',')
+  const rows = db.prepare(
     `SELECT code, name, price, change_rate, quote_date, quoted_at
-       FROM investment_quotes
-      WHERE code = ?
-      ORDER BY quote_date DESC, quoted_at DESC
-      LIMIT 1`,
-  )
-  for (const code of [...new Set(codes)]) {
-    const q = stmt.get(code) as
-      | { code: string; name: string | null; price: number; change_rate: number | null; quote_date: string; quoted_at: string }
-      | undefined
-    if (q) {
-      map.set(code, {
-        code: q.code,
-        name: q.name,
-        price: q.price,
-        quoteDate: q.quote_date,
-        quotedAt: q.quoted_at,
-        changeRate: q.change_rate,
-      })
-    }
+       FROM (
+         SELECT code, name, price, change_rate, quote_date, quoted_at,
+                ROW_NUMBER() OVER (PARTITION BY code ORDER BY quote_date DESC, quoted_at DESC) AS rn
+           FROM investment_quotes
+          WHERE code IN (${placeholders})
+       )
+      WHERE rn = 1`,
+  ).all(...uniqueCodes) as Array<{
+    code: string; name: string | null; price: number; change_rate: number | null; quote_date: string; quoted_at: string
+  }>
+  for (const q of rows) {
+    map.set(q.code, {
+      code: q.code,
+      name: q.name,
+      price: q.price,
+      quoteDate: q.quote_date,
+      quotedAt: q.quoted_at,
+      changeRate: q.change_rate,
+    })
   }
   return map
 }
@@ -114,17 +116,19 @@ export function storeQuotes(db: Db, quotes: Array<{
 }
 
 /**
- * 取最新汇率（币种 → 人民币）。
- *
- * 汇率也存在 `investment_quotes`（代码 `whHKDCNY` / `whUSDCNY`），
- * 和股价走同一条抓取链路，不另起一套口径。
+ * 取最新汇率（币种 → 人民币）：按币种窗口取最新 1 条，避免每次请求扫全表历史汇率。
  */
 export function loadLatestFxRates(db: Db): Map<string, number> {
   const out = new Map<string, number>()
   const rows = db.prepare(
-    `SELECT code, price FROM investment_quotes
-      WHERE code LIKE 'wh%CNY'
-      ORDER BY quote_date DESC, quoted_at DESC`,
+    `SELECT code, price
+       FROM (
+         SELECT code, price,
+                ROW_NUMBER() OVER (PARTITION BY code ORDER BY quote_date DESC, quoted_at DESC) AS rn
+           FROM investment_quotes
+          WHERE code LIKE 'wh%CNY'
+       )
+      WHERE rn = 1`,
   ).all() as Array<{ code: string; price: number }>
   for (const r of rows) {
     const ccy = r.code.slice(2, r.code.length - 3) // whHKDCNY → HKD

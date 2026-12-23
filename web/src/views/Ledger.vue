@@ -23,11 +23,17 @@ import EditTransactionModal from '@/components/EditTransactionModal.vue'
 import { useChartColors, tone, CATEGORY_PALETTE, baseScales } from '@/utils/chart'
 import { usePeriodStore } from '@/stores/period'
 import { useLedgerStore } from '@/stores/ledger'
+import { useClusterStore } from '@/stores/cluster'
+import { useQuickEntry } from '@/composables/useQuickEntry'
+import { useToast } from '@/composables/useToast'
 import { useRoute, useRouter } from 'vue-router'
 
 const route = useRoute()
 const router = useRouter()
 const ledger = useLedgerStore()
+const cluster = useClusterStore()
+const quick = useQuickEntry()
+const toast = useToast()
 
 ChartJS.register(
   CategoryScale, LinearScale, PointElement, LineElement, ArcElement, Tooltip, Legend, Filler,
@@ -74,8 +80,11 @@ const visibleTags = (raw?: string) => {
   return { first: list.slice(0, 2), more: Math.max(0, list.length - 2) }
 }
 
-/** 只有带时分秒的日期才显示时间，避免出现「餐饮 · 」这种悬空分隔符 */
-const hasTime = (d: string) => (d?.length ?? 0) > 10
+/** 提取交易时间（优先用独立 time 字段，向后兼容带时间的 date 字符串） */
+function txTime(tx: Transaction): string {
+  if (tx.time) return tx.time.slice(0, 5)
+  return (tx.date?.length ?? 0) > 10 ? tx.date.slice(11, 16) : ''
+}
 
 const transactions = ref<Transaction[]>([])
 const txLoading = ref(false)
@@ -105,7 +114,82 @@ const TYPE_FILTERS = [
   { value: '', label: '全部' },
   { value: 'expense', label: '支出' },
   { value: 'income', label: '收入' },
+  { value: 'transfer', label: '转账' },
 ]
+
+/* ── 对账扩展筛选：账户 + 跨月搜索 ── */
+const accounts = ref<Array<{ id: number; name: string; icon?: string }>>([])
+const filterAccountId = ref<string>('')
+const searchAllPeriods = ref(false)
+
+async function fetchAccounts() {
+  try {
+    const { data } = await api.get('/accounts')
+    if (data.code === 0) accounts.value = data.data.items ?? []
+  } catch { /* ignore */ }
+}
+
+/* ── 待确认候选（来自 Android 自动识别上云，status='pending'） ── */
+const pendingItems = ref<Transaction[]>([])
+const pendingExpanded = ref(false)
+const pendingBusyId = ref<number | null>(null)
+const pendingBatchBusy = ref(false)
+
+async function fetchPending() {
+  try {
+    const { data } = await api.get('/transactions', {
+      params: { status: 'pending', page: 1, page_size: 50 },
+    })
+    if (data.code === 0) {
+      pendingItems.value = data.data.items ?? []
+    }
+  } catch { /* ignore */ }
+}
+
+async function confirmPendingOne(tx: Transaction) {
+  if (pendingBusyId.value != null) return
+  pendingBusyId.value = tx.id
+  try {
+    const { data } = await api.post(`/transactions/${tx.id}/confirm`, {})
+    if (data.code === 0) {
+      toast.success('已确认入账')
+      cluster.load(true)
+      await Promise.all([fetchPending(), fetchTransactions()])
+    } else {
+      toast.error(data.message || '确认失败')
+    }
+  } catch { /* 提示见拦截器 */ }
+  finally { pendingBusyId.value = null }
+}
+
+async function confirmPendingAll() {
+  if (pendingBatchBusy.value || !pendingItems.value.length) return
+  pendingBatchBusy.value = true
+  try {
+    const { data } = await api.post('/transactions/pending/confirm-all', {})
+    if (data.code === 0) {
+      toast.success(data.message || '已全部确认')
+      cluster.load(true)
+      await Promise.all([fetchPending(), fetchTransactions()])
+    } else {
+      toast.error(data.message || '批量确认失败')
+    }
+  } catch { /* 提示见拦截器 */ }
+  finally { pendingBatchBusy.value = false }
+}
+
+async function dismissPendingOne(tx: Transaction) {
+  if (pendingBusyId.value != null) return
+  pendingBusyId.value = tx.id
+  try {
+    const { data } = await api.delete(`/transactions/${tx.id}`)
+    if (data.code === 0) {
+      toast.success('已移入回收站')
+      await fetchPending()
+    }
+  } catch { /* 提示见拦截器 */ }
+  finally { pendingBusyId.value = null }
+}
 
 const showEditModal = ref(false)
 const editingTransaction = ref<Transaction | null>(null)
@@ -119,10 +203,15 @@ async function fetchTransactions(append = false) {
     const { start_date: startDate, end_date: endDate } = period.range
 
     const params: Record<string, any> = {
-      page: txPage.value, page_size: txPageSize, start_date: startDate, end_date: endDate,
+      page: txPage.value, page_size: txPageSize,
+    }
+    if (!searchAllPeriods.value) {
+      params.start_date = startDate
+      params.end_date = endDate
     }
     if (keyword.value) params.keyword = keyword.value
     if (filterType.value) params.type = filterType.value
+    if (filterAccountId.value) params.account_id = filterAccountId.value
 
     const { data } = await api.get('/transactions', { params })
     if (data.code === 0) {
@@ -154,6 +243,21 @@ function clearSearch() { keyword.value = ''; handleSearch() }
 
 function setFilterType(t: string) {
   filterType.value = t
+  txPage.value = 1
+  pendingScroll = 0
+  window.scrollTo({ top: 0 })
+  fetchTransactions()
+}
+
+function toggleAllPeriods() {
+  searchAllPeriods.value = !searchAllPeriods.value
+  txPage.value = 1
+  pendingScroll = 0
+  window.scrollTo({ top: 0 })
+  fetchTransactions()
+}
+
+function onAccountFilterChange() {
   txPage.value = 1
   pendingScroll = 0
   window.scrollTo({ top: 0 })
@@ -250,7 +354,10 @@ const dayExpense = (items: Transaction[]) =>
   items.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
 
 function formatDate(d: string): string {
-  const dt = new Date(d)
+  // 按本地日历解析 YYYY-MM-DD，避免 `new Date('2026-10-10')` 按 UTC 午夜解析导致西半球少一天
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d)
+  if (!m) return d
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
   return `${dt.getMonth() + 1}月${dt.getDate()}日 周${'日一二三四五六'[dt.getDay()]}`
 }
 
@@ -398,6 +505,12 @@ function syncUrl() {
 }
 
 watch([keyword, filterType, activeTab, () => period.current], syncUrl)
+watch(() => quick.state.savedSeq, () => {
+  // ⌘K 快速录入保存后，同步刷新当前页流水或统计
+  txPage.value = 1
+  if (activeTab.value === 'transactions') void fetchTransactions()
+  else void fetchStats()
+})
 
 onMounted(async () => {
   // 先套用 URL（仪表上的「本月支出」读数链到 `?type=expense`，分享链接带整屏状态）
@@ -407,7 +520,13 @@ onMounted(async () => {
   const saved = ledger.recall(scrollKeyNow.value)
   if (saved > 0) pendingScroll = saved
 
-  await fetchTransactions()
+  void fetchAccounts()
+  void fetchPending()
+  if (activeTab.value === 'stats') {
+    await fetchStats()
+  } else {
+    await fetchTransactions()
+  }
   syncUrl()
   nextTick(() => { setupObserver(); tryRestoreScroll() })
 })
@@ -428,9 +547,71 @@ onMounted(async () => {
 
     <!-- ═══ 流水 ═══ -->
     <template v-if="activeTab === 'transactions'">
+      <!-- 待确认候选条（有数据才显示，零噪声） -->
+      <section v-if="pendingItems.length" class="surface mb-4 overflow-hidden">
+        <div class="flex items-center justify-between gap-2 px-3.5 py-2.5"
+             style="background: var(--color-warn-soft); border-bottom: 1px solid var(--color-warn-line)">
+          <button
+            type="button"
+            class="flex items-center gap-2 min-w-0 text-left"
+            :aria-expanded="pendingExpanded"
+            @click="pendingExpanded = !pendingExpanded"
+          >
+            <AppIcon name="alert" :size="15" style="color: var(--color-warn)" />
+            <span class="text-xs font-semibold truncate" style="color: var(--color-ink-1)">
+              {{ pendingItems.length }} 笔自动识别待确认
+            </span>
+            <AppIcon
+              name="chevronDown"
+              :size="14"
+              class="transition-transform"
+              :class="pendingExpanded ? 'rotate-180' : ''"
+              style="color: var(--color-ink-3)"
+            />
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm shrink-0"
+            :disabled="pendingBatchBusy"
+            @click="confirmPendingAll"
+          >{{ pendingBatchBusy ? '确认中…' : '全部确认' }}</button>
+        </div>
+        <div v-if="pendingExpanded" class="sheet border-0 rounded-none">
+          <SheetRow v-for="ptx in pendingItems" :key="ptx.id">
+            <span class="tx-icon" aria-hidden="true">{{ ptx.category_icon || '🧾' }}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-[0.8125rem] truncate" style="color: var(--color-ink-1)">
+                {{ ptx.description || ptx.source_detail || '待确认账单' }}
+              </span>
+              <span class="block text-[0.6875rem] truncate" style="color: var(--color-ink-3)">
+                {{ ptx.date }}<template v-if="ptx.source_detail"> · {{ ptx.source_detail }}</template>
+              </span>
+            </span>
+            <Money
+              :value="ptx.amount"
+              :tone="ptx.type === 'expense' ? 'expense' : ptx.type === 'income' ? 'income' : 'info'"
+            />
+            <span class="flex items-center gap-1 shrink-0 ml-1">
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="pendingBusyId === ptx.id"
+                @click="confirmPendingOne(ptx)"
+              >确认</button>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                :disabled="pendingBusyId === ptx.id"
+                @click="dismissPendingOne(ptx)"
+              >忽略</button>
+            </span>
+          </SheetRow>
+        </div>
+      </section>
+
       <!-- 筛选栏 -->
       <div class="surface p-3 mb-4 space-y-3">
-        <div class="flex gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <button
             v-for="opt in TYPE_FILTERS"
             :key="opt.value"
@@ -438,27 +619,47 @@ onMounted(async () => {
             :class="{ 'chip-active': filterType === opt.value }"
             @click="setFilterType(opt.value)"
           >{{ opt.label }}</button>
-        </div>
-        <div class="relative">
-          <AppIcon name="search" :size="15" class="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                   style="color: var(--color-ink-4)" />
-          <input
-            id="page-search"
-            v-model="keyword"
-            type="search"
-            class="field !pl-8 !pr-12"
-            placeholder="搜索描述、分类、标签"
-            @keyup.enter="handleSearch"
-            @keydown.esc="clearSearch"
-          />
           <button
-            v-if="keyword"
-            class="search-clear"
-            aria-label="清空搜索"
-            @click="clearSearch"
+            type="button"
+            class="chip ml-auto"
+            :class="{ 'chip-active': searchAllPeriods }"
+            @click="toggleAllPeriods"
+          >{{ searchAllPeriods ? '全部时间' : '仅当月' }}</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_11rem] gap-2">
+          <div class="relative">
+            <AppIcon name="search" :size="15" class="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                     style="color: var(--color-ink-4)" />
+            <input
+              id="page-search"
+              v-model="keyword"
+              type="search"
+              class="field !pl-8 !pr-12"
+              placeholder="搜索描述、分类、标签"
+              @keydown.enter="(e: KeyboardEvent) => { if (!e.isComposing) handleSearch() }"
+              @keydown.esc="clearSearch"
+            />
+            <button
+              v-if="keyword"
+              class="search-clear"
+              aria-label="清空搜索"
+              @click="clearSearch"
+            >
+              <AppIcon name="close" :size="13" style="color: var(--color-ink-4)" />
+            </button>
+          </div>
+          <select
+            v-if="accounts.length"
+            v-model="filterAccountId"
+            class="field"
+            aria-label="按账户筛选"
+            @change="onAccountFilterChange"
           >
-            <AppIcon name="close" :size="13" style="color: var(--color-ink-4)" />
-          </button>
+            <option value="">全部账户</option>
+            <option v-for="acc in accounts" :key="acc.id" :value="String(acc.id)">
+              {{ acc.icon || '💳' }} {{ acc.name }}
+            </option>
+          </select>
         </div>
       </div>
 
@@ -525,15 +726,16 @@ onMounted(async () => {
                 </span>
                 <span class="block text-[0.6875rem] truncate" style="color: var(--color-ink-3)">
                   <span v-if="tx.category_name">{{ tx.category_name }}</span>
-                  <template v-if="tx.type === 'transfer' && tx.target_account_name">
-                    <span v-if="tx.category_name"> · </span>→ {{ tx.target_account_name }}
+                  <template v-if="tx.type === 'transfer' && (tx.account_name || tx.target_account_name)">
+                    <span v-if="tx.category_name"> · </span>
+                    <template v-if="tx.account_name">{{ tx.account_name }} </template>→ {{ tx.target_account_name || '未指定' }}
                   </template>
-                  <template v-if="tx.account_name && tx.type !== 'transfer'">
+                  <template v-else-if="tx.account_name">
                     <span v-if="tx.category_name"> · </span>{{ tx.account_name }}
                   </template>
-                  <template v-if="hasTime(tx.date)">
-                    <span v-if="tx.category_name"> · </span>
-                    <span class="hidden sm:inline amt">{{ tx.date.slice(11, 16) }}</span>
+                  <template v-if="txTime(tx)">
+                    <span v-if="tx.category_name || tx.account_name || tx.target_account_name"> · </span>
+                    <span class="hidden sm:inline amt">{{ txTime(tx) }}</span>
                   </template>
                 </span>
               </span>
@@ -648,7 +850,7 @@ onMounted(async () => {
   <EditTransactionModal
     :show="showEditModal"
     :transaction="editingTransaction"
-    @close="showEditModal = false"
+    @close="showEditModal = false; editingTransaction = null"
     @saved="handleEditSaved"
   />
 </template>

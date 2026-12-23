@@ -17,16 +17,26 @@ export function cssVar(name: string, fallback = '#000'): string {
 
 /** 配色方案变化时自增的计数器（放进 computed 里建立依赖） */
 const schemeTick = ref(0)
-let bound = false
+let refCount = 0
+let mediaQuery: MediaQueryList | null = null
+const onSchemeChange = () => { schemeTick.value++ }
 
 export function useChartColors() {
   onMounted(() => {
-    if (bound) return
-    bound = true
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    mq.addEventListener('change', () => { schemeTick.value++ })
+    if (typeof window === 'undefined') return
+    if (refCount === 0) {
+      mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+      mediaQuery.addEventListener('change', onSchemeChange)
+    }
+    refCount++
   })
-  onUnmounted(() => { bound = false })
+  onUnmounted(() => {
+    if (refCount > 0) refCount--
+    if (refCount === 0 && mediaQuery) {
+      mediaQuery.removeEventListener('change', onSchemeChange)
+      mediaQuery = null
+    }
+  })
   return { schemeTick }
 }
 

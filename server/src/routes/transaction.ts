@@ -51,6 +51,8 @@ const transactionItemSchema = z.object({
   tags: z.array(z.string()).optional(),
   ai_raw_input: z.string().optional(),
   client_created_at: z.string().optional(),
+  /** 默认 confirmed；App 不确定待审候选用 pending 上云，不计入统计与余额，确认后转 confirmed */
+  status: z.enum(['confirmed', 'pending']).default('confirmed'),
 })
 
 const createTransactionsSchema = z.object({
@@ -63,7 +65,7 @@ const updateTransactionSchema = z.object({
   type: z.enum(['expense', 'income', 'transfer']).optional(),
   amount: z.number().int().positive().safe().optional(),
   category_id: z.number().int().positive().nullable().optional(),
-  account_id: z.number().int().positive().optional(),
+  account_id: z.number().int().positive().nullable().optional(),
   target_account_id: z.number().int().positive().nullable().optional(),
   description: z.string().max(200).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -96,7 +98,7 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
           (user_id, client_id, client_type, source, source_detail, type, amount,
            category_id, account_id, target_account_id, description, date, time,
            tags, ai_raw_input, client_created_at, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
 
       const findByClientId = db.prepare(
@@ -105,31 +107,25 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
 
       const insertAll = db.transaction(() => {
         for (const item of body.items) {
-          // 幂等检查
-          if (item.client_id) {
-            const existing = findByClientId.get(userId, item.client_id) as TransactionRow | undefined
-            if (existing) {
-              duplicates.push(existing)
-              continue
-            }
-          }
-
-          // transfer 类型校验
+          // transfer 类型校验（pending 候选在用户确认前允许暂缺目标账户）
           if (item.type === 'transfer') {
-            if (!item.target_account_id) {
+            if (item.status === 'confirmed' && !item.target_account_id) {
               throw new ValidationError('转账类型必须指定目标账户')
             }
             // transfer 不需要分类
             item.category_id = null
           }
 
-          // 校验 category_id 归属当前用户
+          // 校验 category_id 归属当前用户且收支极性与交易类型一致
           if (item.category_id) {
             const cat = db
-              .prepare('SELECT id FROM categories WHERE id = ? AND user_id = ? AND is_active = 1')
-              .get(item.category_id, userId)
+              .prepare('SELECT id, type FROM categories WHERE id = ? AND user_id = ? AND is_active = 1')
+              .get(item.category_id, userId) as { id: number; type: string } | undefined
             if (!cat) {
               throw new ValidationError(`分类 ID ${item.category_id} 不存在或不属于当前用户`)
+            }
+            if (cat.type !== item.type) {
+              throw new ValidationError(`分类 ID ${item.category_id} 类型（${cat.type}）与交易类型（${item.type}）不匹配`)
             }
           }
 
@@ -153,6 +149,43 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
             }
           }
 
+          // 幂等检查：若同 client_id 此前以 pending 上云，现在客户端以 confirmed 提交，
+          // 则原子晋升为 confirmed 并入账余额（避免重复记账，打通手机待审→确认闭环）。
+          if (item.client_id) {
+            const existing = findByClientId.get(userId, item.client_id) as TransactionRow | undefined
+            if (existing) {
+              if (existing.status === 'pending' && item.status === 'confirmed' && existing.deleted_at == null) {
+                db.prepare(
+                  `UPDATE transactions
+                     SET type = ?, amount = ?, category_id = ?, account_id = ?, target_account_id = ?,
+                         description = ?, date = ?, time = COALESCE(?, time), tags = ?,
+                         status = 'confirmed', updated_at = datetime('now')
+                   WHERE id = ? AND user_id = ?`,
+                ).run(
+                  item.type,
+                  item.amount,
+                  item.category_id ?? null,
+                  item.account_id ?? null,
+                  item.target_account_id ?? null,
+                  item.description ?? null,
+                  item.date,
+                  item.time ?? null,
+                  JSON.stringify(item.tags || []),
+                  existing.id,
+                  userId,
+                )
+                const promoted = db
+                  .prepare('SELECT * FROM transactions WHERE id = ?')
+                  .get(existing.id) as TransactionRow
+                created.push(promoted)
+                applyTxn(db, promoted, 1, userId)
+                continue
+              }
+              duplicates.push(existing)
+              continue
+            }
+          }
+
           const result = insertStmt.run(
             userId,
             item.client_id || null,
@@ -170,6 +203,7 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
             JSON.stringify(item.tags || []),
             item.ai_raw_input || null,
             item.client_created_at || null,
+            item.status,
           )
 
           const newRow = db
@@ -177,9 +211,10 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
             .get(result.lastInsertRowid) as TransactionRow
           created.push(newRow)
 
-          /* 账户余额跟着账单走：有归属的账单实时加减账户余额快照。
-             没传 account_id 的（旧客户端 / 无归属）返回空数组，行为不变。 */
-          applyTxn(db, newRow, 1, userId)
+          /* 账户余额跟着账单走：仅 confirmed 账单加减余额（pending 不计入余额与统计）。 */
+          if (item.status === 'confirmed') {
+            applyTxn(db, newRow, 1, userId)
+          }
 
           /* ═══ 落地关联：服务端自己判断这笔是不是某次 AI 解析的结果 ═══
              不依赖客户端上报——它本来就会把 /ai/parse 返回的 items 原样 POST 过来，
@@ -245,13 +280,20 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
       account_id?: string
       keyword?: string
       tag?: string
+      status?: string
     }
 
     const page = pageParam(query.page, 1, Number.MAX_SAFE_INTEGER)
     const pageSize = pageParam(query.page_size, 20, 100)
     const offset = (page - 1) * pageSize
 
-    let whereClauses = ['t.user_id = ?', "t.status = 'confirmed'", 't.deleted_at IS NULL']
+    const statusClause =
+      query.status === 'pending'
+        ? "t.status = 'pending'"
+        : query.status === 'all'
+          ? "t.status IN ('confirmed', 'pending')"
+          : "t.status = 'confirmed'"
+    let whereClauses = ['t.user_id = ?', statusClause, 't.deleted_at IS NULL']
     const params: unknown[] = [userId]
 
     if (query.start_date) {
@@ -284,9 +326,9 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
       params.push(`%${escapeLike(query.keyword)}%`)
     }
     if (query.tag) {
-      // tags 字段是 JSON 数组字符串，用 LIKE 模糊匹配
-      whereClauses.push('t.tags LIKE ?')
-      params.push(`%"${query.tag}"%`)
+      // tags 字段是 JSON 数组字符串，转义 LIKE 通配符防误匹配
+      whereClauses.push("t.tags LIKE ? ESCAPE '\\'")
+      params.push(`%"${escapeLike(query.tag)}"%`)
     }
 
     const whereStr = whereClauses.join(' AND ')
@@ -501,22 +543,36 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      /* 分类归属校验：POST 有、PUT 也漏了。列表与分类排行都是
-         `JOIN categories c ON t.category_id = c.id`（不带 user_id 过滤），
-         所以一旦能写入别人的 category_id，对方的分类名就会出现在自己的流水
-         与统计里（串数据）。
-         `!== existing.category_id` 这个短路是为了不改坏合法编辑：分类被停用后，
-         客户端每次编辑该笔账单都会把原值原样回传，那种“没改”不该报错
-         （与 POST 的 is_active 口径仍然一致）。 */
-      if (
-        body.category_id != null &&
-        body.category_id !== (existing as { category_id: number | null }).category_id
-      ) {
-        const cat = db
-          .prepare('SELECT id FROM categories WHERE id = ? AND user_id = ? AND is_active = 1')
-          .get(body.category_id, userId)
-        if (!cat) {
-          throw new ValidationError(`分类 ID ${body.category_id} 不存在或不属于当前用户`)
+      const nextType = body.type ?? (existing as { type: string }).type
+      const nextCategoryId =
+        nextType === 'transfer'
+          ? null
+          : body.category_id !== undefined
+            ? body.category_id
+            : (existing as { category_id: number | null }).category_id
+
+      if (nextCategoryId != null) {
+        const categoryChanged =
+          body.category_id !== undefined &&
+          body.category_id !== (existing as { category_id: number | null }).category_id
+        const typeChanged = body.type !== undefined && body.type !== (existing as { type: string }).type
+        if (categoryChanged) {
+          const cat = db
+            .prepare('SELECT id, type FROM categories WHERE id = ? AND user_id = ? AND is_active = 1')
+            .get(nextCategoryId, userId) as { id: number; type: string } | undefined
+          if (!cat) {
+            throw new ValidationError(`分类 ID ${nextCategoryId} 不存在或不属于当前用户`)
+          }
+          if (cat.type !== nextType) {
+            throw new ValidationError(`分类 ID ${nextCategoryId} 类型（${cat.type}）与交易类型（${nextType}）不匹配`)
+          }
+        } else if (typeChanged) {
+          const cat = db
+            .prepare('SELECT id, type FROM categories WHERE id = ? AND user_id = ?')
+            .get(nextCategoryId, userId) as { id: number; type: string } | undefined
+          if (cat && cat.type !== nextType) {
+            throw new ValidationError(`切换交易类型为 ${nextType} 时需选择对应类型的分类`)
+          }
         }
       }
 
@@ -525,11 +581,12 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
          **合并后的状态**判。POST 强制「transfer 必须有目标账户」，这里漏了的话
          就能把一笔支出改成 transfer 而不给目标账户：`applyTxn` 只扣源账户、
          目标不增，净资产凭空少一笔（Web 编辑弹窗也确实能这样提交）。 */
-      const nextType = body.type ?? (existing as { type: string }).type
       const nextTarget =
-        body.target_account_id !== undefined
-          ? body.target_account_id
-          : (existing as { target_account_id: number | null }).target_account_id
+        nextType !== 'transfer'
+          ? null
+          : body.target_account_id !== undefined
+            ? body.target_account_id
+            : (existing as { target_account_id: number | null }).target_account_id
       if (nextType === 'transfer' && !nextTarget) {
         throw new ValidationError('转账类型必须指定目标账户')
       }
@@ -539,9 +596,21 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
 
       if (body.type !== undefined) { updates.push('type = ?'); params.push(body.type) }
       if (body.amount !== undefined) { updates.push('amount = ?'); params.push(body.amount) }
-      if (body.category_id !== undefined) { updates.push('category_id = ?'); params.push(body.category_id) }
+      if (nextType === 'transfer' && (existing as { category_id: number | null }).category_id !== null) {
+        updates.push('category_id = ?')
+        params.push(null)
+      } else if (body.category_id !== undefined) {
+        updates.push('category_id = ?')
+        params.push(nextType === 'transfer' ? null : body.category_id)
+      }
       if (body.account_id !== undefined) { updates.push('account_id = ?'); params.push(body.account_id) }
-      if (body.target_account_id !== undefined) { updates.push('target_account_id = ?'); params.push(body.target_account_id) }
+      if (nextType !== 'transfer' && (existing as { target_account_id: number | null }).target_account_id !== null) {
+        updates.push('target_account_id = ?')
+        params.push(null)
+      } else if (body.target_account_id !== undefined) {
+        updates.push('target_account_id = ?')
+        params.push(nextType === 'transfer' ? body.target_account_id : null)
+      }
       if (body.description !== undefined) { updates.push('description = ?'); params.push(body.description) }
       if (body.date !== undefined) { updates.push('date = ?'); params.push(body.date) }
       if (body.time !== undefined) { updates.push('time = ?'); params.push(body.time) }
@@ -571,6 +640,133 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
 
       const transaction = db.prepare('SELECT * FROM transactions WHERE id = ?').get(Number(id))
       return { code: 0, data: transaction, message: '' }
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        reply.code(400)
+        return { code: 2000, data: null, ...zodResponse(err) }
+      }
+      if (err instanceof ValidationError) {
+        reply.code(400)
+        return { code: 2003, data: null, message: err.message }
+      }
+      throw err
+    }
+  })
+
+  // POST /api/transactions/pending/confirm-all - 一键确认全部待确认候选
+  app.post('/api/transactions/pending/confirm-all', async (request: FastifyRequest) => {
+    const db = getDb()
+    const userId = request.user!.userId
+
+    const confirmedCount = db.transaction(() => {
+      const pendingRows = db
+        .prepare(
+          `SELECT * FROM transactions
+           WHERE user_id = ? AND status = 'pending' AND deleted_at IS NULL`,
+        )
+        .all(userId) as TransactionRow[]
+
+      let count = 0
+      const promote = db.prepare(
+        `UPDATE transactions SET status = 'confirmed', updated_at = datetime('now')
+         WHERE id = ? AND user_id = ? AND status = 'pending'`,
+      )
+      for (const row of pendingRows) {
+        // 缺目标账户的转账候选不能直接批量入账，跳过留给人工编辑
+        if (row.type === 'transfer' && !row.target_account_id) continue
+        const info = promote.run(row.id, userId)
+        if (info.changes > 0) {
+          applyTxn(db, { ...row, status: 'confirmed' }, 1, userId)
+          count++
+        }
+      }
+      return count
+    })()
+
+    return { code: 0, data: { confirmed: confirmedCount }, message: `已确认 ${confirmedCount} 笔交易` }
+  })
+
+  // POST /api/transactions/:id/confirm - 确认单笔待确认候选（可附带修改字段）
+  app.post('/api/transactions/:id/confirm', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { id } = request.params as { id: string }
+      const body = request.body ? updateTransactionSchema.parse(request.body) : {}
+      const db = getDb()
+      const userId = request.user!.userId
+
+      const existing = db
+        .prepare(
+          `SELECT * FROM transactions
+           WHERE id = ? AND user_id = ? AND status = 'pending' AND deleted_at IS NULL`,
+        )
+        .get(Number(id), userId) as any
+      if (!existing) {
+        reply.code(404)
+        return { code: 3002, data: null, message: '待确认交易不存在或已确认' }
+      }
+
+      const nextType = body.type ?? existing.type
+      const nextTarget =
+        nextType !== 'transfer'
+          ? null
+          : body.target_account_id !== undefined
+            ? body.target_account_id
+            : existing.target_account_id
+      if (nextType === 'transfer' && !nextTarget) {
+        throw new ValidationError('转账类型必须指定目标账户')
+      }
+
+      for (const [field, label] of [['account_id', '账户'], ['target_account_id', '目标账户']] as const) {
+        const val = (body as any)[field]
+        if (val === undefined || val === null) continue
+        const acc = db
+          .prepare('SELECT id FROM accounts WHERE id = ? AND user_id = ? AND is_active = 1')
+          .get(val, userId)
+        if (!acc) throw new ValidationError(`${label} ID ${val} 不存在或不属于当前用户`)
+      }
+
+      const nextCat =
+        nextType === 'transfer'
+          ? null
+          : body.category_id !== undefined
+            ? body.category_id
+            : existing.category_id
+      if (nextCat != null && body.category_id !== undefined) {
+        const cat = db
+          .prepare('SELECT id, type FROM categories WHERE id = ? AND user_id = ? AND is_active = 1')
+          .get(nextCat, userId) as { id: number; type: string } | undefined
+        if (!cat) throw new ValidationError(`分类 ID ${nextCat} 不存在或不属于当前用户`)
+        if (cat.type !== nextType) {
+          throw new ValidationError(`分类 ID ${nextCat} 类型（${cat.type}）与交易类型（${nextType}）不匹配`)
+        }
+      }
+
+      const confirmed = db.transaction(() => {
+        db.prepare(
+          `UPDATE transactions
+             SET type = ?, amount = ?, category_id = ?, account_id = ?, target_account_id = ?,
+                 description = ?, date = ?, time = ?, tags = ?, status = 'confirmed',
+                 updated_at = datetime('now')
+           WHERE id = ? AND user_id = ?`,
+        ).run(
+          nextType,
+          body.amount ?? existing.amount,
+          nextCat,
+          body.account_id !== undefined ? body.account_id : existing.account_id,
+          nextTarget,
+          body.description !== undefined ? body.description : existing.description,
+          body.date ?? existing.date,
+          body.time !== undefined ? body.time : existing.time,
+          body.tags !== undefined ? JSON.stringify(body.tags) : existing.tags,
+          Number(id),
+          userId,
+        )
+        const updated = db.prepare('SELECT * FROM transactions WHERE id = ?').get(Number(id))
+        applyTxn(db, updated, 1, userId)
+        return updated
+      })()
+
+      return { code: 0, data: confirmed, message: '已确认入账' }
     } catch (err) {
       if (err instanceof z.ZodError) {
         reply.code(400)

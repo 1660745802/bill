@@ -13,12 +13,13 @@ import { reactive } from 'vue'
  */
 export const QUICK_DRAFT_KEY = 'bill.quick-draft'
 
-const state = reactive({ open: false })
+const state = reactive({ open: false, savedSeq: 0 })
 
 export function useQuickEntry() {
   return {
     state,
     open: () => { state.open = true },
     close: () => { state.open = false },
+    notifySaved: () => { state.savedSeq += 1 },
   }
 }

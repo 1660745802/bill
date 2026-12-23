@@ -12,6 +12,7 @@ import { config } from '../config.js'
 import { pageParam } from '../lib/pagination.js'
 import path from 'node:path'
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 
 // ---------------------------------------------------------------------------
 // 常量 & 工具
@@ -59,6 +60,7 @@ interface CachedUpdate {
   force_update: boolean
   apk_url: string
   apk_size: number
+  apk_sha256: string | null
   created_at: string
 }
 
@@ -68,7 +70,7 @@ function loadActiveUpdate(): void {
   const db = getDb()
   const row = db
     .prepare(
-      `SELECT id, version_name, version_code, changelog, force_update, apk_url, apk_size, created_at
+      `SELECT id, version_name, version_code, changelog, force_update, apk_url, apk_size, apk_sha256, created_at
        FROM app_updates
        WHERE is_active = 1
        ORDER BY version_code DESC
@@ -110,6 +112,7 @@ export async function appUpdatePublicRoutes(app: FastifyInstance): Promise<void>
           changelog: null,
           apk_url: null,
           apk_size: null,
+          apk_sha256: null,
         },
         message: 'no active update',
       }
@@ -142,6 +145,7 @@ export async function appUpdatePublicRoutes(app: FastifyInstance): Promise<void>
         changelog: cachedUpdate.changelog,
         apk_url: absoluteApkUrl,
         apk_size: cachedUpdate.apk_size,
+        apk_sha256: cachedUpdate.apk_sha256 ?? null,
       },
       message: '',
     }
@@ -155,15 +159,19 @@ export async function appUpdatePublicRoutes(app: FastifyInstance): Promise<void>
  * - 空/其他 → 基于 apk_filename 重新生成
  */
 function normalizeApkUrl(request: FastifyRequest, storedUrl: string, filename: string): string {
-  const proto = (request.headers['x-forwarded-proto'] as string) || 'http'
-  const host = (request.headers['x-forwarded-host'] as string) || request.headers.host || 'localhost:3000'
-  if (!storedUrl) {
-    return `${proto}://${host}/updates/${filename}`
-  }
-  if (/^https?:\/\//i.test(storedUrl)) {
+  if (storedUrl && /^https?:\/\//i.test(storedUrl)) {
     return storedUrl
   }
-  // 相对路径（/updates/...、/downloads/...） → 统一重写为 /updates/
+  // 优先使用显式配置的 PUBLIC_BASE_URL；未配置时仅在启用 TRUST_PROXY 才信任 X-Forwarded-*，
+  // 防止未鉴权调用方伪造 X-Forwarded-Host 投毒 APK 下载地址。
+  if (config.publicBaseUrl) {
+    return `${config.publicBaseUrl}/updates/${filename}`
+  }
+  const trustProxy = Boolean(config.trustProxy)
+  const forwardedProto = trustProxy ? String(request.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim() : ''
+  const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : request.protocol || 'http'
+  const forwardedHost = trustProxy ? String(request.headers['x-forwarded-host'] ?? '').split(',')[0]?.trim() : ''
+  const host = forwardedHost || request.headers.host || 'localhost:3000'
   return `${proto}://${host}/updates/${filename}`
 }
 
@@ -183,6 +191,7 @@ export async function appUpdateAdminRoutes(app: FastifyInstance): Promise<void> 
     const parts = request.parts()
     const fields: Record<string, string> = {}
     let apkBuffer: Buffer | null = null
+    let apkTruncated = false
 
     for await (const part of parts) {
       if (part.type === 'file') {
@@ -191,6 +200,9 @@ export async function appUpdateAdminRoutes(app: FastifyInstance): Promise<void> 
           const chunks: Buffer[] = []
           for await (const chunk of part.file) {
             chunks.push(chunk)
+          }
+          if (part.file.truncated) {
+            apkTruncated = true
           }
           apkBuffer = Buffer.concat(chunks)
         } else {
@@ -201,6 +213,11 @@ export async function appUpdateAdminRoutes(app: FastifyInstance): Promise<void> 
         // 普通字段
         fields[part.fieldname] = part.value as string
       }
+    }
+
+    if (apkTruncated) {
+      reply.code(413)
+      return { code: 2000, data: null, message: 'apk_file 超过大小限制，上传被截断' }
     }
 
     if (!apkBuffer) {
@@ -264,29 +281,38 @@ export async function appUpdateAdminRoutes(app: FastifyInstance): Promise<void> 
       }
     }
 
-    // 生成文件名 & 写入磁盘
+    // 先写临时文件，DB 事务提交后再原子 rename 到正式路径，避免事务失败留下孤儿/覆盖文件
     const filePath = path.join(UPDATES_DIR, safeName)
-    fs.writeFileSync(filePath, apkBuffer)
+    const tmpPath = path.join(UPDATES_DIR, `.${safeName}.${crypto.randomBytes(6).toString('hex')}.tmp`)
     const apkSize = apkBuffer.length
+    const apkSha256 = crypto.createHash('sha256').update(apkBuffer).digest('hex')
+    fs.writeFileSync(tmpPath, apkBuffer)
 
     // 存相对路径（向后兼容 1.2.0 方式）：读取时 normalizeApkUrl 按请求方 Host 重写，
     // 避免上传方 Host=localhost 时 DB 存死 localhost（手机下载失效）
     const apkUrl = `/updates/${safeName}`
 
     // 事务：如果有同 version_code 的旧记录先 deactivate，再插入新记录并激活
-    const result = db.transaction(() => {
-      // 先把所有 active 置 0
-      db.prepare('UPDATE app_updates SET is_active = 0 WHERE is_active = 1').run()
-      // 如果同 version_code 已存在（理论上不会，因为 UNIQUE + 校验），也置 0
-      db.prepare('UPDATE app_updates SET is_active = 0 WHERE version_code = ?').run(versionCode)
+    let result: number | bigint
+    try {
+      result = db.transaction(() => {
+        // 先把所有 active 置 0
+        db.prepare('UPDATE app_updates SET is_active = 0 WHERE is_active = 1').run()
+        // 如果同 version_code 已存在（理论上不会，因为 UNIQUE + 校验），也置 0
+        db.prepare('UPDATE app_updates SET is_active = 0 WHERE version_code = ?').run(versionCode)
 
-      const insert = db.prepare(
-        `INSERT INTO app_updates (version_name, version_code, changelog, force_update, apk_url, apk_size, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, 1)`,
-      )
-      const info = insert.run(versionName, versionCode, changelog, forceUpdate, apkUrl, apkSize)
-      return info.lastInsertRowid
-    })()
+        const insert = db.prepare(
+          `INSERT INTO app_updates (version_name, version_code, changelog, force_update, apk_url, apk_size, apk_sha256, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+        )
+        const info = insert.run(versionName, versionCode, changelog, forceUpdate, apkUrl, apkSize, apkSha256)
+        return info.lastInsertRowid
+      })()
+      fs.renameSync(tmpPath, filePath)
+    } catch (err) {
+      fs.rmSync(tmpPath, { force: true })
+      throw err
+    }
 
     // 刷新缓存
     loadActiveUpdate()
@@ -300,6 +326,7 @@ export async function appUpdateAdminRoutes(app: FastifyInstance): Promise<void> 
         version_code: row.version_code,
         apk_url: apkUrl,
         apk_size: apkSize,
+        apk_sha256: row.apk_sha256 ?? apkSha256,
         changelog: row.changelog,
         force_update: !!row.force_update,
         is_active: !!row.is_active,
@@ -321,7 +348,7 @@ export async function appUpdateAdminRoutes(app: FastifyInstance): Promise<void> 
     const countRow = db.prepare('SELECT COUNT(*) as total FROM app_updates').get() as { total: number }
     const items = db
       .prepare(
-        `SELECT id, version_name, version_code, changelog, force_update, apk_url, apk_size, is_active, created_at
+        `SELECT id, version_name, version_code, changelog, force_update, apk_url, apk_size, apk_sha256, is_active, created_at
          FROM app_updates
          ORDER BY version_code DESC
          LIMIT ? OFFSET ?`,
@@ -339,6 +366,7 @@ export async function appUpdateAdminRoutes(app: FastifyInstance): Promise<void> 
           force_update: !!r.force_update,
           apk_url: r.apk_url,
           apk_size: r.apk_size,
+          apk_sha256: r.apk_sha256 ?? null,
           is_active: !!r.is_active,
           created_at: r.created_at,
         })),

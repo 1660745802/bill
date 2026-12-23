@@ -54,4 +54,5 @@ data class AppUpdateDto(
     @Json(name = "changelog") val changelog: String? = null,
     @Json(name = "apk_url") val apkUrl: String? = null,
     @Json(name = "apk_size") val apkSize: Long? = null,  // 服务端 no-update 场景返回 null，非空 Long 会抛 JsonDataException
+    @Json(name = "apk_sha256") val apkSha256: String? = null,
 )

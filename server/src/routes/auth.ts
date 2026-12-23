@@ -106,7 +106,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.put(
     '/api/auth/password',
-    { preHandler: authMiddleware },
+    {
+      preHandler: authMiddleware,
+      config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+    },
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const body = changePasswordSchema.parse(request.body)

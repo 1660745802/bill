@@ -257,9 +257,9 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
                    WHERE user_id = ? AND (account_id = ? OR target_account_id = ?)`)
         .get(userId, Number(id), Number(id)) as { c: number }
 
-      db.prepare('DELETE FROM asset_snapshots WHERE account_id = ? AND user_id = ?')
-        .run(Number(id), userId)
-      db.prepare('DELETE FROM investments WHERE account_id = ? AND user_id = ?')
+      // 软删除账户与名下持仓（保留历史快照，读模型均已按 accounts.is_active=1 过滤），
+      // 保证用户误删后点「还原」能无损恢复持仓与历史曲线，不再静默清零资产数据。
+      db.prepare('UPDATE investments SET is_active = 0 WHERE account_id = ? AND user_id = ?')
         .run(Number(id), userId)
       db.prepare('UPDATE accounts SET is_active = 0 WHERE id = ? AND user_id = ?')
         .run(Number(id), userId)
@@ -276,17 +276,24 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
     }
   })
 
-  // POST /api/accounts/:id/restore - 还原误删的账户
+  // POST /api/accounts/:id/restore - 还原误删的账户（连同被软删的持仓一并恢复）
   app.post('/api/accounts/:id/restore', async (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = request.params as { id: string }
     const db = getDb()
     const userId = request.user!.userId
 
-    const result = db
-      .prepare('UPDATE accounts SET is_active = 1 WHERE id = ? AND user_id = ? AND is_active = 0')
-      .run(Number(id), userId)
+    const changes = db.transaction(() => {
+      const result = db
+        .prepare('UPDATE accounts SET is_active = 1 WHERE id = ? AND user_id = ? AND is_active = 0')
+        .run(Number(id), userId)
+      if (result.changes > 0) {
+        db.prepare('UPDATE investments SET is_active = 1 WHERE account_id = ? AND user_id = ?')
+          .run(Number(id), userId)
+      }
+      return result.changes
+    })()
 
-    if (result.changes === 0) {
+    if (changes === 0) {
       reply.code(404)
       return { code: 3002, data: null, message: '账户不存在或未被删除' }
     }

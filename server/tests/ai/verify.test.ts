@@ -74,9 +74,9 @@ const NOISE = [
   // 仪表盘式读数：网速/流量/下载进度。真事故：Clash 每分钟一条，24h 内 319 条
   // 全部空结果、占当天解析日志 94%，打爆 20 次/分钟限流并打出 3 次 60s 超时 504。
   // 它们全靠 `bare_amount`（tier2：24~30 字 + 光杆数字）漏进来的。
-  'konghonglee 916B/s↑ 430B/s↓',
-  'konghonglee 5.6KB/s↑ 60.0KB/s↓',
-  'konghonglee 0B/s↑ 48B/s↓',
+  'clash-profile 916B/s↑ 430B/s↓',
+  'clash-profile 5.6KB/s↑ 60.0KB/s↓',
+  'clash-profile 0B/s↑ 48B/s↓',
   '正在下载拼多多 迅雷正在加速 100%',
   // 订单/配送状态推进：真事故是一笔外卖订单烧了 7 条 AI 调用
   // （订单自动取消 + 商家接单 + 骑士接单 + 骑士正在配送×4），全部空结果。
@@ -340,7 +340,7 @@ describe('classifyNotification · 噪声应被拦下', () => {
 
   it('网速/下载进度读数靠 traffic_meter 挡下，而不是裸掉成「无信号」（可归因）', () => {
     // 归因要能落到 rule_id：客户端与服务端共用同一份规则才能对账
-    for (const t of ['konghonglee 916B/s↑ 430B/s↓', '正在下载拼多多 迅雷正在加速 100%']) {
+    for (const t of ['clash-profile 916B/s↑ 430B/s↓', '正在下载拼多多 迅雷正在加速 100%']) {
       const c = classifyNotification(t)
       expect(shouldCallAi(c), t).toBe(false)
       expect(c.reasons, t).toContain('traffic_meter')
@@ -362,8 +362,8 @@ describe('classifyNotification · 噪声应被拦下', () => {
 
   it('微信好友分享的商品卡片要落到 share_link（不带交易动词、只有商品价）', () => {
     for (const t of [
-      '儒宝 [链接] 22.39元 【正版】冬日美拉德赛特嘟嘟爆炸头小雀斑毛绒饰品挂件钥匙扣礼物 拼多多',
-      '儒宝 [链接] 388.9元 【酷绒鸟】羽绒服女短款2026冬装新款95白鸭绒加厚面包服连帽保暖外套【7天内发货】 拼多多',
+      '好友A [链接] 22.39元 【示例】毛绒饰品挂件钥匙扣礼物 拼多多',
+      '好友A [链接] 388.9元 【示例】羽绒服女短款2026冬装新款加厚外套 拼多多',
     ]) {
       const c = classifyNotification(t, 'nls')
       expect(shouldCallAi(c), `tier=${c.tier} reasons=${c.reasons}`).toBe(false)
@@ -422,8 +422,8 @@ describe('金额硬规则', () => {
   it('机票票号不能当金额（prompt 里举的就是这个例子，机械层也要有兜底）', () => {
     // 现在「金额 >1000万元 就静默丢」那道闸门已经拆了（它会误杀购车/房款），
     // 挡数字串的职责落在这里，所以词表要把票号补上。
-    const text = '南方航空 您的机票已于2026-08-11支付成功，乘机人李某某，票号7842305955315，北京大兴机场→重庆江北机场。'
-    expect(amountIsNonAmountDigit(text, 784230595531500)).toBe(true)
+    const text = '南方航空 您的机票已于2026-08-11支付成功，乘机人张某某，票号7840000000001，北京大兴机场→重庆江北机场。'
+    expect(amountIsNonAmountDigit(text, 784000000000100)).toBe(true)
     expect(amountIsNonAmountDigit(text, 2026)).toBe(false)
   })
 

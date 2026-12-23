@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { Line } from 'vue-chartjs'
 import {
   Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip,
 } from 'chart.js'
 import api from '@/api/index'
 import Money from '@/components/ui/Money.vue'
+import { useRouter } from 'vue-router'
 import { useClusterStore } from '@/stores/cluster'
+import { usePeriodStore } from '@/stores/period'
+import { useQuickEntry } from '@/composables/useQuickEntry'
 import LedgerLabel from '@/components/ui/LedgerLabel.vue'
 import SheetRow from '@/components/ui/SheetRow.vue'
 import Notice from '@/components/ui/Notice.vue'
@@ -22,18 +25,45 @@ const loading = ref(true)
 const error = ref(false)
 const data = ref<any | null>(null)
 const dismissed = ref<Set<number>>(new Set())
+const router = useRouter()
 const cluster = useClusterStore()
+const period = usePeriodStore()
+const quick = useQuickEntry()
+let fetchSeq = 0
 
 onMounted(() => { fetchDashboard(); cluster.loadPortfolio() })
+watch(() => period.current, () => {
+  dismissed.value = new Set()
+  error.value = false
+  loading.value = true
+  void fetchDashboard()
+})
+watch(() => quick.state.savedSeq, () => {
+  void fetchDashboard()
+})
+
+function openRecentTx(tx: any) {
+  const m = typeof tx.date === 'string' && /^\d{4}-\d{2}/.test(tx.date) ? tx.date.slice(0, 7) : undefined
+  const kw = tx.description || tx.category_name || undefined
+  router.push({ path: '/ledger', query: { ...(m ? { m } : {}), ...(kw ? { kw } : {}) } })
+}
 
 async function fetchDashboard() {
+  const seq = ++fetchSeq
   try {
-    const res = await api.get('/stats/dashboard')
+    const res = await api.get('/stats/dashboard', {
+      params: { year: period.year, month: period.month },
+    })
+    if (seq !== fetchSeq) return
     // code != 0 也必须进 error：否则 data 仍是 null，模板会落到
     // 「这一周还没有支出」等空态，把「没读到」谎报成「你没花钱」。
     if (res.data.code === 0) data.value = res.data.data
     else error.value = true
-  } catch { error.value = true } finally { loading.value = false }
+  } catch {
+    if (seq === fetchSeq) error.value = true
+  } finally {
+    if (seq === fetchSeq) loading.value = false
+  }
 }
 
 /** 页面级错误态的重试：清错误、回到骨架屏，再拉一次 */
@@ -152,10 +182,11 @@ const alertTone = (t: string) =>
 const monthProgress = computed(() => {
   // 数据没读到时不报「已记 0 笔」——那会把失败说成事实
   if (!data.value) return ''
-  const now = new Date()
-  const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
   const count = data.value.summary?.transaction_count ?? 0
-  return `${now.getMonth() + 1} 月已过 ${now.getDate()} / ${days} 天 · 已记 ${count} 笔`
+  if (period.isCurrent) {
+    return `${period.month} 月已过 ${period.daysElapsed} / ${period.daysInMonth} 天 · 已记 ${count} 笔`
+  }
+  return `${period.year} 年 ${period.month} 月（共 ${period.daysInMonth} 天）· 已记 ${count} 笔`
 })
 </script>
 
@@ -164,7 +195,9 @@ const monthProgress = computed(() => {
     <!-- 报头：周期与读数都在仪表面上，这里只回答「这个月走到哪了」 -->
     <div class="dash-masthead">
       <div>
-        <h1 class="text-lg font-semibold" style="color: var(--color-ink-1)">本月</h1>
+        <h1 class="text-lg font-semibold" style="color: var(--color-ink-1)">
+          {{ period.isCurrent ? '本月' : `${period.year} 年 ${period.month} 月` }}
+        </h1>
         <p class="text-[0.75rem] mt-0.5" style="color: var(--color-ink-3)">{{ monthProgress }}</p>
       </div>
     </div>
@@ -199,6 +232,7 @@ const monthProgress = computed(() => {
             :key="i"
             v-show="!dismissed.has(i)"
             :tone="alertTone(alert.type)"
+            closable
             @close="dismissed.add(i)"
           >{{ alert.message }}</Notice>
         </section>
@@ -221,7 +255,9 @@ const monthProgress = computed(() => {
                     style="color: var(--color-ink-3)">最近交易</span>
               <!-- 说清范围：这一列取的是**全库最新**，不随上方周期变。
                    不写的话「本月已记 0 笔」正下方列着几笔账，用户会以为是 bug。 -->
-              <span class="text-[0.625rem]" style="color: var(--color-ink-4)">不限当前周期</span>
+              <span class="text-[0.625rem]" style="color: var(--color-ink-4)">
+                {{ period.isCurrent ? '不限当前周期' : `${period.month} 月内` }}
+              </span>
             </div>
             <router-link to="/ledger" class="act">全部 →</router-link>
           </header>
@@ -238,7 +274,12 @@ const monthProgress = computed(() => {
           </EmptyState>
 
       <template v-else>
-        <SheetRow v-for="tx in data.recent_transactions" :key="tx.id" clickable>
+        <SheetRow
+          v-for="tx in data.recent_transactions"
+          :key="tx.id"
+          clickable
+          @click="openRecentTx(tx)"
+        >
           <span class="tx-icon" aria-hidden="true">{{ tx.category_icon || '📦' }}</span>
           <span class="min-w-0 flex-1">
             <span class="block text-[0.8125rem] truncate" style="color: var(--color-ink-1)">
@@ -248,7 +289,10 @@ const monthProgress = computed(() => {
               {{ tx.account_name }} · {{ tx.date.slice(5, 10) }}
             </span>
           </span>
-          <Money :value="tx.amount" :tone="tx.type === 'expense' ? 'expense' : 'income'" />
+          <Money
+            :value="tx.amount"
+            :tone="tx.type === 'expense' ? 'expense' : tx.type === 'income' ? 'income' : 'neutral'"
+          />
         </SheetRow>
       </template>
         </section>

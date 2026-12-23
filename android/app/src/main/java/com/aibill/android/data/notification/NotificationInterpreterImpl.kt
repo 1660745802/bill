@@ -240,7 +240,8 @@ class NotificationInterpreterImpl @Inject constructor(
                 if (e.code() == 401) {
                     appLogger.warn(
                         "NLS",
-                        "AI 鉴权失败(401)，交易转入待补偿: pkg=${capture.packageName} text=${capture.fullText.take(60)}"
+                        "AI 鉴权失败(401)，交易转入待补偿: pkg=${capture.packageName} " +
+                            "text=${AppLogger.redact(capture.fullText)}"
                     )
                     ParseOutcome.AuthExpired
                 } else {

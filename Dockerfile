@@ -38,9 +38,11 @@ COPY --from=server-builder /app/server/dist ./dist
 COPY --from=server-builder /app/server/config ./config
 COPY --from=web-builder /app/web/dist ./public
 
-# 数据目录
-RUN mkdir -p /app/data
+# 数据目录（交由非 root 用户 node 读写）
+RUN mkdir -p /app/data && chown -R node:node /app/data
 VOLUME ["/app/data"]
+
+USER node
 
 # 环境变量
 ENV PORT=3000

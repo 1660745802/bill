@@ -48,6 +48,19 @@ interface RecordIntake {
      * 调用方必须把它变成用户看得见的反馈（见各调用点的处置，`docs/android/ARCHITECTURE.md` §2.3）。
      */
     suspend fun intake(intent: RecordIntent): RecordOutcome
+
+    /**
+     * 将端侧待审候选以 `status = "pending"` 轻量同步到服务端，供 Web 对账端统一确认。
+     * Best-effort：网络失败不影响本地待审池，返回 false 即可。
+     */
+    suspend fun syncPendingReview(
+        clientId: String,
+        captured: CapturedNotification,
+        amount: Int,
+        type: String,
+        categoryId: Int? = null,
+        description: String? = null,
+    ): Boolean = false
 }
 
 /**

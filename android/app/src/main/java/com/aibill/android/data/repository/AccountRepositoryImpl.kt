@@ -84,14 +84,18 @@ class AccountRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateAccount(
-        id: Int, name: String, icon: String, initialBalance: Int,
+        id: Int, name: String, icon: String, currentBalance: Int?,
     ): Result<Unit> {
+        val payload = buildMap<String, Any> {
+            put("name", name)
+            put("icon", icon)
+            // 仅用户实际修改余额时才下发 current_balance，避免改名/改图标误触发服务端覆盖基线与写快照
+            if (currentBalance != null) {
+                put("current_balance", currentBalance)
+            }
+        }
         val response = safeApiCall {
-            categoryApi.updateAccount(id, mapOf(
-                "name" to name,
-                "icon" to icon,
-                "current_balance" to initialBalance, // API 推荐 current_balance（后端反算 initial_balance）
-            ))
+            categoryApi.updateAccount(id, payload)
         }
         return when (response) {
             is Result.Success -> {

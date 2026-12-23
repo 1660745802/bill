@@ -3,151 +3,42 @@ package com.aibill.android.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Binder
-import com.aibill.android.di.ApplicationScope
-import com.aibill.android.domain.record.RecordIntent
-import com.aibill.android.domain.record.RecordIntake
 import com.aibill.android.presentation.MainActivity
-import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import timber.log.Timber
-import javax.inject.Inject
 
 /**
- * 外部 Intent 接收器（Tasker / 快捷指令 / 第三方 App 对接）
+ * 外部 Intent 接收器（Tasker / 快捷指令 / 第三方 App 对接）。
  *
- * 支持一个 Action:
- * - ACTION_QUICK_RECORD: 快速记账
- *   - auto_confirm=false（默认）：打开 App 记账页（任意调用方可用）
- *   - auto_confirm=true：直接静默入账，**仅同签名 App 可用**
- *     （运行时检查 [PERMISSION_QUICK_RECORD] signature 权限）
- *
- * 安全模型：auto_confirm 静默入账能力通过 signature permission 保护，
- * 防止第三方 App 伪造 Intent 任意金额入账。
+ * 仅处理「打开 App 记账页」（非静默入账），任意调用方可用。
+ * 静默入账能力已隔离到 [ExternalAutoRecordReceiver]，由 AndroidManifest 的
+ * `android:permission="${applicationId}.permission.QUICK_RECORD"` 在 AMS 派发层强制鉴权。
  */
-@AndroidEntryPoint
 class ExternalActionReceiver : BroadcastReceiver() {
-
-    /**
-     * 入账（记一笔）唯一入口。clientId 生成、实体装配、送服务端确认、跨表写入
-     * 都在里面，本类只表达「静默入账这一笔」的意图（架构候选 1 收口）。
-     *
-     * 失败处置也归入账 module：它返回 [com.aibill.android.domain.record.RecordOutcome.failure]，
-     * 本类只记日志——静默入账没有可承载失败的 UI，但**绝不**在没记上时打出
-     * 「静默记录成功」这行日志。
-     */
-    @Inject lateinit var recordIntake: RecordIntake
-
-    // PR 修复：注入进程级 ApplicationScope，替代每次实例化创建的泄漏 Scope。
-    @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
     companion object {
         const val ACTION_QUICK_RECORD = "com.aibill.ACTION_QUICK_RECORD"
-
         const val EXTRA_AMOUNT = "amount"
         const val EXTRA_TYPE = "type"
         const val EXTRA_DESCRIPTION = "description"
         const val EXTRA_AUTO_CONFIRM = "auto_confirm"
-
-        /** 同签名权限名：仅签名一致的 App 才能调用静默入账 */
-        const val PERMISSION_QUICK_RECORD = "com.aibill.android.permission.QUICK_RECORD"
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        Timber.d("ExternalActionReceiver: action=$action, callingUid=${Binder.getCallingUid()}")
+        if (action != ACTION_QUICK_RECORD) return
 
-        when (action) {
-            ACTION_QUICK_RECORD -> handleQuickRecord(context, intent)
-        }
-    }
-
-    /**
-     * 静默入账本体（`autoConfirm` 且签名权限已通过时调用）：
-     * 表达入账意图 → 由入账 module 送服务端确认并写本地缓存。
-     *
-     * **private 是收口后的状态**（架构候选 5）：本函数曾是 `internal`，理由写着「为让单测
-     * 直接调它，绕开 `onReceive` 的 `inject()`」——逻辑住在壳里、可见性只为测试放宽，
-     * 那是本仓库唯一的测试后门形态。但候选 1 之后它只剩「翻译成 [RecordIntent] 再交给
-     * [RecordIntake]」这一步，写入逻辑根本不在这里，于是后门没有必要存在：
-     * 可测的部分已经全在 `data/record/RecordIntakeImpl` 里，由 `RecordIntakeTest`
-     * 用真实的入账实现直接驱动。
-     *
-     * 权限检查与 `autoConfirm` 判定仍留在 [onReceive]，位置与逻辑均未改动。
-     */
-    private suspend fun handleAutoConfirmRecord(
-        amount: Int,
-        type: String,
-        description: String?,
-    ) {
-        // clientId 是查这一行的唯一凭据（事后对账用），必须从返回值拿
-        val outcome = recordIntake.intake(
-            RecordIntent.ExternalQuickRecord(
-                amount = amount,
-                type = type,
-                description = description,
-            )
-        )
-        val failure = outcome.failure
-        if (failure != null) {
-            // 没记上必须留痕：这里是唯一能告诉调用方发生了什么的通道
+        if (intent.getBooleanExtra(EXTRA_AUTO_CONFIRM, false)) {
             Timber.w(
-                "ExternalActionReceiver: 静默入账失败 amount=$amount clientId=%s reason=%s",
-                outcome.clientId,
-                failure.userMessage,
+                "ExternalActionReceiver: 忽略开放接收器上的 auto_confirm=true，请改用 " +
+                    ExternalAutoRecordReceiver.ACTION_QUICK_RECORD_AUTO
             )
-        } else {
-            Timber.d("ExternalActionReceiver: 静默记录成功 amount=$amount clientId=${outcome.clientId}")
-        }
-    }
-
-    private fun handleQuickRecord(context: Context, intent: Intent) {
-        val amount = intent.getIntExtra(EXTRA_AMOUNT, 0)
-        val type = intent.getStringExtra(EXTRA_TYPE) ?: "expense"
-        val description = intent.getStringExtra(EXTRA_DESCRIPTION)
-        val autoConfirm = intent.getBooleanExtra(EXTRA_AUTO_CONFIRM, false)
-
-        if (amount <= 0) {
-            Timber.w("ExternalActionReceiver: 无效金额 amount=$amount")
             return
         }
 
-        if (autoConfirm) {
-            // ★ 安全检查：静默入账仅同签名 App 可用。
-            // 必须校验**调用方** UID 是否持有 signature 权限，不能用
-            // ContextCompat.checkSelfPermission（那只检查自己进程，而本 App 自己
-            // 声明了 uses-permission，永远 GRANTED，等于没有防护）。
-            val callingUid = Binder.getCallingUid()
-            val granted = context.checkPermission(
-                PERMISSION_QUICK_RECORD, callingUid, -1
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                Timber.w(
-                    "ExternalActionReceiver: 拒绝静默入账，" +
-                        "调用方(uid=$callingUid)未持有 signature 权限 PERMISSION_QUICK_RECORD"
-                )
-                return
-            }
-            val pendingResult = goAsync()
-            scope.launch {
-                try {
-                    handleAutoConfirmRecord(amount, type, description)
-                } finally {
-                    pendingResult.finish()
-                }
-            }
-        } else {
-            // 打开 App 记账页（任意调用方可用）。
-            // 只传 navigate_to：MainActivity 只消费这一个 extra（见 resolveNavigateTo），
-            // 曾经一并传的 amount/type/category/description 没有任何读取方，
-            // 留着只会让 KDoc 与实现不符。
-            val launchIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("navigate_to", "manual_record")
-            }
-            context.startActivity(launchIntent)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("navigate_to", "manual_record")
         }
+        context.startActivity(launchIntent)
     }
 }

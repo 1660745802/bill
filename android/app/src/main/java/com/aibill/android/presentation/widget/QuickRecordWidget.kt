@@ -10,8 +10,11 @@ import androidx.glance.GlanceTheme
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.provideContent
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -77,6 +80,9 @@ internal object WidgetColors {
 class QuickRecordWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val navParams = actionParametersOf(
+            ActionParameters.Key<String>("navigate_to") to "manual_record",
+        )
         provideContent {
             GlanceTheme {
                 Row(
@@ -85,11 +91,12 @@ class QuickRecordWidget : GlanceAppWidget() {
                         .fillMaxSize()
                         .background(WidgetColors.brandSurface)
                         .padding(12.dp)
-                        .clickable(actionStartActivity<MainActivity>()),
+                        .clickable(actionStartActivity<MainActivity>(navParams)),
                 ) {
                     Box(
                         modifier = GlanceModifier
                             .size(36.dp)
+                            .cornerRadius(18.dp)
                             .background(WidgetColors.brandContainer),
                         contentAlignment = Alignment.Center,
                     ) {

@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import { getDb } from '../db/index.js'
-import { config } from '../config.js'
+import { config, PLACEHOLDER_ADMIN_PASSWORDS } from '../config.js'
 import {
   insertDefaultExpenseCategories,
   insertDefaultIncomeCategories,
@@ -242,6 +242,13 @@ export function ensureAdminUser(): void {
   const db = getDb()
   const admin = db.prepare('SELECT id FROM users WHERE role = ?').get('admin')
   if (admin) return
+
+  if (
+    process.env.NODE_ENV === 'production' &&
+    PLACEHOLDER_ADMIN_PASSWORDS.includes(config.adminPassword.trim())
+  ) {
+    throw new Error('[Auth] 生产环境首次创建管理员时禁止使用默认占位 ADMIN_PASSWORD，请显式配置强密码')
+  }
 
   const passwordHash = hashNewPassword(config.adminPassword)
   const result = db

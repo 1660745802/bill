@@ -984,3 +984,12 @@ CREATE INDEX IF NOT EXISTS idx_client_capture_samples_created_at ON client_captu
 CREATE INDEX IF NOT EXISTS idx_client_capture_samples_blocked_by ON client_capture_samples(blocked_by);
 CREATE INDEX IF NOT EXISTS idx_client_capture_samples_package ON client_capture_samples(package);
 `
+
+/**
+ * 025 — App 自托管更新增加 APK SHA-256 完整性校验字段。
+ *
+ * 老记录该列为 NULL（客户端对其保持向后兼容，仅在非空时做强校验；新上传 APK 一律计算并落库）。
+ */
+export const migration025 = `
+ALTER TABLE app_updates ADD COLUMN apk_sha256 TEXT;
+`

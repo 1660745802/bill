@@ -1,5 +1,6 @@
 package com.aibill.android.service
 
+import com.aibill.android.di.ApplicationScope
 import com.aibill.android.domain.notification.CaptureDrop
 import com.aibill.android.domain.notification.CaptureDropHandler
 import android.content.BroadcastReceiver
@@ -11,6 +12,9 @@ import com.aibill.android.domain.notification.CaptureFunnelStats
 import com.aibill.android.domain.notification.CaptureIngress
 import com.aibill.android.domain.notification.SourceChannel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -30,6 +34,7 @@ class SmsReceiverService : BroadcastReceiver() {
     @Inject lateinit var captureFunnelStats: CaptureFunnelStats
     @Inject lateinit var captureDropHandler: CaptureDropHandler
     @Inject lateinit var appLogger: com.aibill.android.util.AppLogger
+    @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
     /**
      * 归因包名（与审计记录同口径）：`sms:<发件号码>`。
@@ -64,9 +69,10 @@ class SmsReceiverService : BroadcastReceiver() {
 
         appLogger.info("SMS", "短信到达: sender=$sender len=${fullText.length}")
 
-        // goAsync 延长广播接收的有效窗口；ingress 的任务完成（含异常）即 finish。
+        // goAsync 延长广播接收的有效窗口，但必须设上限防 90s AI 超时触发 Broadcast ANR：
+        // 超过 8s 先 finish 广播，任务继续在进程级 ApplicationScope 完成。
         val pendingResult = goAsync()
-        ingress.admit(
+        val job = ingress.admit(
             Capture(
                 channel = SourceChannel.SMS,
                 // 与审计记录同口径：短信用 `sms:<发件号码>` 当来源，不与 NLS 的包名混在一起
@@ -77,11 +83,19 @@ class SmsReceiverService : BroadcastReceiver() {
                 // timestampMillis 是 SMSC/发送方时钟，可能偏差数小时甚至数天，不能作口径。
                 receivedAt = System.currentTimeMillis(),
             )
-        ).invokeOnCompletion { pendingResult.finish() }
+        )
+        scope.launch {
+            try {
+                withTimeoutOrNull(BROADCAST_FINISH_TIMEOUT_MS) { job.join() }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     private companion object {
         /** 发件号码不可得时的占位（仅用于早退样本归因）。 */
         const val UNKNOWN_SENDER = "unknown"
+        const val BROADCAST_FINISH_TIMEOUT_MS = 8_000L
     }
 }

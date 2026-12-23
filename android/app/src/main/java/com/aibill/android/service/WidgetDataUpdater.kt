@@ -133,20 +133,37 @@ object WidgetDataUpdater {
     private fun currentMonthTag(): String = LocalDate.now().toString().take(7)
 
     /**
-     * 读取缓存的月度支出（分）
+     * 读取缓存的月度支出（分）；若缓存属于上个月则按 0 返回，避免跨月残留旧月数字。
      */
     suspend fun getMonthlyExpense(context: Context): Int {
+        val monthTag = currentMonthTag()
         return context.widgetDataStore.data
-            .map { it[Keys.MONTHLY_EXPENSE] ?: 0 }
+            .map { prefs -> if (prefs[Keys.MONTH_TAG] == monthTag) prefs[Keys.MONTHLY_EXPENSE] ?: 0 else 0 }
             .first()
     }
 
     /**
-     * 读取缓存的月度收入（分）
+     * 读取缓存的月度收入（分）；若缓存属于上个月则按 0 返回，避免跨月残留旧月数字。
      */
     suspend fun getMonthlyIncome(context: Context): Int {
+        val monthTag = currentMonthTag()
         return context.widgetDataStore.data
-            .map { it[Keys.MONTHLY_INCOME] ?: 0 }
+            .map { prefs -> if (prefs[Keys.MONTH_TAG] == monthTag) prefs[Keys.MONTHLY_INCOME] ?: 0 else 0 }
             .first()
+    }
+
+    /** 退出登录或切号时清空小组件缓存并刷新桌面，避免残留上一账号的收支数字 */
+    suspend fun clear(context: Context) {
+        try {
+            context.widgetDataStore.edit { prefs ->
+                prefs[Keys.MONTHLY_EXPENSE] = 0
+                prefs[Keys.MONTHLY_INCOME] = 0
+                prefs[Keys.MONTH_TAG] = currentMonthTag()
+                prefs[Keys.UPDATED_AT] = 0L
+            }
+            MonthlySummaryWidget().updateAll(context)
+        } catch (e: Exception) {
+            Timber.e(e, "Widget 清理失败")
+        }
     }
 }

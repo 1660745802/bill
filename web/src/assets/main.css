@@ -75,11 +75,11 @@
 }
 
 @theme {
-  /* ── 墨 ink：文字层级 ── */
+  /* ── 墨 ink：文字层级（满足 WCAG AA ≥ 4.5:1） ── */
   --color-ink-1: #171b1f;   /* 标题 */
   --color-ink-2: #454e56;   /* 正文 */
-  --color-ink-3: #7b848c;   /* 次要 */
-  --color-ink-4: #a3abb2;   /* 占位 / 极弱 */
+  --color-ink-3: #5b646c;   /* 次要 */
+  --color-ink-4: #6e7780;   /* 占位 / 弱辅助 */
 
   /* ── 石 action：填充（按钮 / FAB / 选中条 / 指针） ── */
   --color-action: #2b333a;
@@ -115,7 +115,7 @@
   --color-income: #1c7a52;
   --color-income-soft: #e6f3ec;
   --color-income-line: #b6dbc9;
-  --color-warn: #a86312;
+  --color-warn: #96550c;
   --color-warn-soft: #fbf2e1;
   --color-warn-line: #ead4a8;
   --color-info: #2a5d8c;
@@ -131,8 +131,8 @@
   --color-notch: #2b333a;        /* 刻度 */
   --color-notch-on: #6a7883;     /* 刻度亮（已过区间） */
   --color-readout: #e9eef2;      /* 读数白 */
-  --color-readout-2: #8b98a3;    /* 读数次要 */
-  --color-readout-3: #5d6975;    /* 读数最弱 / 刻度标签 */
+  --color-readout-2: #9ba8b4;    /* 读数次要 */
+  --color-readout-3: #8896a4;    /* 读数最弱 / 刻度标签（暗底 ≥ 4.5:1） */
   --color-amber: #e0a34a;        /* 警戒（80%+ / 目标未达） */
   --color-redline: #e0574b;      /* 红区（超支 / 负资产） */
   --color-ok: #46b08c;           /* 达标 */
@@ -162,8 +162,8 @@
   :root {
     --color-ink-1: #e6ebef;
     --color-ink-2: #b6bec5;
-    --color-ink-3: #838c94;
-    --color-ink-4: #5c656c;
+    --color-ink-3: #96a0a8;
+    --color-ink-4: #838d96;
     --color-action: #ccd4da;
     --color-action-hover: #e0e6ea;
     --color-action-soft: #242a30;
@@ -198,8 +198,8 @@
     --color-notch: #262d34;
     --color-notch-on: #5a6771;
     --color-readout: #e9eef2;
-    --color-readout-2: #8b98a3;
-    --color-readout-3: #5d6975;
+    --color-readout-2: #9ba8b4;
+    --color-readout-3: #8896a4;
     --shadow-pop:
       0 2px 6px -1px rgb(0 0 0 / 0.5), 0 18px 44px -18px rgb(0 0 0 / 0.8);
   }

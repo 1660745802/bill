@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { zodResponse } from '../../lib/validate.js'
 import { authMiddleware } from '../../middleware/auth.js'
 import { getDb } from '../../db/index.js'
+import { validateAiBaseUrl } from '../../config.js'
 
 const updateSettingsSchema = z.record(z.string(), z.string())
 
@@ -50,6 +51,15 @@ export async function adminSettingsRoutes(app: FastifyInstance): Promise<void> {
           reply.code(400)
           return { code: 2000, data: null, message: '请填写完整 API Key，不能保存脱敏提示值' }
         }
+      }
+
+      if (body.ai_base_url !== undefined) {
+        const checked = validateAiBaseUrl(body.ai_base_url)
+        if (!checked.ok) {
+          reply.code(400)
+          return { code: 2000, data: null, message: checked.message }
+        }
+        body.ai_base_url = checked.url
       }
 
       const allowedKeys = [
@@ -104,8 +114,8 @@ export async function userSettingsRoutes(app: FastifyInstance): Promise<void> {
     }>
     const settings: Record<string, string> = {}
     for (const row of globalRows) {
-      // 普通用户不能看到 API Key
-      if (row.key === 'ai_api_key') continue
+      // 普通用户不能看到 API Key 或内部上游地址
+      if (row.key === 'ai_api_key' || row.key === 'ai_base_url') continue
       settings[row.key] = row.value
     }
 
@@ -127,6 +137,15 @@ export async function userSettingsRoutes(app: FastifyInstance): Promise<void> {
       const body = updateSettingsSchema.parse(request.body)
       const db = getDb()
       const userId = request.user!.userId
+
+      if (body.ai_base_url !== undefined) {
+        const checked = validateAiBaseUrl(body.ai_base_url)
+        if (!checked.ok) {
+          reply.code(400)
+          return { code: 2000, data: null, message: checked.message }
+        }
+        body.ai_base_url = checked.url
+      }
 
       const allowedKeys = ['default_account_id', 'theme', 'ai_model']
 

@@ -42,4 +42,19 @@ describe('admin settings: masked API key round trip', () => {
     expect((await put({ ai_api_key: key })).statusCode).toBe(200)
     expect(value('ai_api_key')).toBe(key)
   })
+  it.each([
+    'http://169.254.169.254/latest/meta-data',
+    'http://127.0.0.1:9999/v1',
+    'file:///etc/passwd',
+    'https://user:pass@api.openai.com/v1',
+  ])('rejects unsafe ai_base_url: %s', async (badUrl) => {
+    const res = await put({ ai_base_url: badUrl })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe(2000)
+  })
+  it('normalizes trailing slash on valid ai_base_url', async () => {
+    const res = await put({ ai_base_url: 'https://api.openai.com/v1///' })
+    expect(res.statusCode).toBe(200)
+    expect(value('ai_base_url')).toBe('https://api.openai.com/v1')
+  })
 })

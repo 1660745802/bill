@@ -140,7 +140,10 @@ export async function investmentRoutes(app: FastifyInstance): Promise<void> {
      - 拿到的给价和**行情自带日期**（不伪造新鲜度）
      - 拿不到的明确说「腾讯不认这个代码」，而不是静默跳过
      */
-  app.post('/api/investments/quotes/refresh', async (request: FastifyRequest) => {
+  app.post(
+    '/api/investments/quotes/refresh',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request: FastifyRequest) => {
     const db = getDb()
     const userId = request.user!.userId
 

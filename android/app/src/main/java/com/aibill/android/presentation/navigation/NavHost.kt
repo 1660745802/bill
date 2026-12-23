@@ -77,10 +77,20 @@ fun AiBillNavHost(
     val showBottomBar = BottomBarRouteNames.any { currentRoute?.startsWith(it ?: "") == true }
     val showRecordFab = RecordFabRouteNames.any { currentRoute?.startsWith(it ?: "") == true }
 
-    // 处理来自通知/外部 Intent 的跳转请求（一次性消费，避免解锁/重建时误跳）
-    LaunchedEffect(navigateTo) {
+    // 处理来自通知/外部 Intent 的跳转请求（一次性消费，避免解锁/重建时误跳）。
+    // 未登录态（停留在 ServerConfig / Login / Register）禁止除 login_force 外的深链跳转，防鉴权绕过。
+    LaunchedEffect(navigateTo, currentRoute) {
         if (navigateTo != null) {
-            navController.handleDeepLink(navigateTo)
+            val isUnauthenticatedStart =
+                startDestination == Route.Login || startDestination == Route.ServerConfig
+            val isAuthScreen = currentRoute != null && (
+                currentRoute.startsWith(Route.Login::class.qualifiedName.orEmpty()) ||
+                    currentRoute.startsWith(Route.Register::class.qualifiedName.orEmpty()) ||
+                    currentRoute.startsWith(Route.ServerConfig::class.qualifiedName.orEmpty())
+                )
+            if (navigateTo == "login_force" || (!isUnauthenticatedStart && !isAuthScreen)) {
+                navController.handleDeepLink(navigateTo)
+            }
             onNavigationHandled()
         }
     }

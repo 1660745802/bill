@@ -36,8 +36,20 @@ export interface DashboardResult {
   subscriptions_overview: ReturnType<typeof buildDashboardGoals>['subscriptions_overview']
 }
 
-export function buildDashboard(db: Db, userId: number): DashboardResult {
-  const { year, month } = beijingYearMonth()
+export function buildDashboard(
+  db: Db,
+  userId: number,
+  period?: { year?: number; month?: number },
+): DashboardResult {
+  const current = beijingYearMonth()
+  const year =
+    period?.year != null && Number.isInteger(period.year) && period.year >= 1970 && period.year <= 2100
+      ? period.year
+      : current.year
+  const month =
+    period?.month != null && Number.isInteger(period.month) && period.month >= 1 && period.month <= 12
+      ? period.month
+      : current.month
   const { start: startDate, end: endDate } = monthRange(year, month)
   const today = todayStr()
 

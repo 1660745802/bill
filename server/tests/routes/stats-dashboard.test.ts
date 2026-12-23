@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { buildApp, teardownApp, createUser, authHeaders } from '../helpers.js'
+import { getDb } from '../../src/db/index.js'
 
 function beijingToday() {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -51,13 +52,13 @@ describe('Dashboard Route - GET /api/stats/dashboard', () => {
       },
     })
 
-    // Create a budget
-    await app.inject({
-      method: 'POST',
-      url: '/api/budgets',
-      headers: authHeaders(userToken),
-      payload: { category_id: 0, amount: 500000, year: bj.year, month: bj.month },
-    })
+    // Seed a legacy budget row directly in DB (budget HTTP routes are decommissioned;
+    // dashboard keeps returning budget_progress for backwards compatibility)
+    const db = getDb()
+    const uid = (db.prepare('SELECT user_id FROM categories WHERE id = ?').get(userCategoryId) as { user_id: number }).user_id
+    db.prepare(
+      'INSERT INTO budgets (user_id, category_id, amount, year, month) VALUES (?, 0, 500000, ?, ?)',
+    ).run(uid, bj.year, bj.month)
   })
 
   afterAll(async () => {
@@ -236,14 +237,13 @@ describe('Dashboard Route - GET /api/stats/dashboard', () => {
   })
 
   it('should trigger budget_warning alert when spending is high', async () => {
-    // Create a tight budget that will be exceeded
+    // Seed a tight legacy budget row directly in DB
     const bj = beijingToday()
-    await app.inject({
-      method: 'POST',
-      url: '/api/budgets',
-      headers: authHeaders(userToken),
-      payload: { category_id: userCategoryId, amount: 5000, year: bj.year, month: bj.month },
-    })
+    const db = getDb()
+    const uid = (db.prepare('SELECT user_id FROM categories WHERE id = ?').get(userCategoryId) as { user_id: number }).user_id
+    db.prepare(
+      'INSERT INTO budgets (user_id, category_id, amount, year, month) VALUES (?, ?, 5000, ?, ?)',
+    ).run(uid, userCategoryId, bj.year, bj.month)
 
     const res = await app.inject({
       method: 'GET',

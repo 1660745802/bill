@@ -37,7 +37,7 @@ export async function authMiddleware(
   const token = authHeader.slice(7)
 
   try {
-    const payload = jwt.verify(token, config.jwtSecret) as JwtPayload
+    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) as JwtPayload
     // 校验用户状态 + token_version（失效控制）
     const row = getDb()
       .prepare(`SELECT is_active, COALESCE(token_version, 0) AS v FROM users WHERE id = ?`)

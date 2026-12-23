@@ -33,9 +33,9 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
             return
         }
 
-        val apkFile = File(context.getExternalFilesDir(null), entry.fileName)
+        val apkFile = File(context.getExternalFilesDir(UpdateManager.APK_SUBDIR), entry.fileName)
         if (apkFile.exists()) {
-            UpdateManager.installApk(context, apkFile)
+            UpdateManager.installApk(context, apkFile, entry.expectedSha256)
         } else {
             Timber.w("DownloadCompleteReceiver: APK 文件不存在 path=${apkFile.absolutePath}")
         }
@@ -47,7 +47,7 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
             val dm = context.applicationContext
                 .getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             dm.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
-                cursor.moveToFirst()
+                if (!cursor.moveToFirst()) return false
                 val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
                 statusIdx >= 0 && cursor.getInt(statusIdx) == DownloadManager.STATUS_SUCCESSFUL
             }
@@ -58,8 +58,12 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        /** downloadId → (文件名, 注册时间)，用于超时清理避免 map 永久增长 */
-        data class PendingEntry(val fileName: String, val registeredAt: Long)
+        /** downloadId → (文件名, 注册时间, 期望 SHA-256)，用于超时清理避免 map 永久增长 */
+        data class PendingEntry(
+            val fileName: String,
+            val registeredAt: Long,
+            val expectedSha256: String? = null,
+        )
 
         /**
          * P2-2：全局 ConcurrentHashMap 而非 Hilt @Singleton。

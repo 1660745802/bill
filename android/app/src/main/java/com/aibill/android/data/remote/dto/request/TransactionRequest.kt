@@ -24,5 +24,6 @@ data class TransactionItemRequest(
     @Json(name = "time") val time: String? = null,
     @Json(name = "tags") val tags: List<String>? = null,
     @Json(name = "client_created_at") val clientCreatedAt: String? = null,
-    @Json(name = "ai_raw_input") val aiRawInput: String? = null
+    @Json(name = "ai_raw_input") val aiRawInput: String? = null,
+    @Json(name = "status") val status: String? = null,
 )

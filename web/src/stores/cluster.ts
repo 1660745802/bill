@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '@/api/index'
 import type { CompositionState, PortfolioResponse } from '@/api/types'
+import { usePeriodStore } from '@/stores/period'
 
 /**
  * 仪表读数的数据源。
@@ -15,21 +16,31 @@ export const useClusterStore = defineStore('cluster', () => {
   const loading = ref(false)
   const error = ref('')
   const updatedAt = ref<number | null>(null)
+  const freshTick = ref(0)
+  const loadedPeriod = ref<string | null>(null)
+  const period = usePeriodStore()
   // reset 是用户会话边界：旧请求的成功、失败及 finally 都不得再写状态。
   let generation = 0
 
   async function load(force = false) {
-    if (loading.value) return
-    // 30 秒内不重复打：仪表读数最怕「刷新一下数字就跳」，抖动比慢更烦
-    if (!force && data.value && updatedAt.value && Date.now() - updatedAt.value < 30_000) return
+    const targetPeriod = period.current
+    const periodChanged = loadedPeriod.value !== targetPeriod
+    // 切换周期时允许立刻发起新请求，丢弃旧周期的在途回包
+    if (loading.value && !periodChanged && !force) return
+    // 同周期 30 秒内不重复打：仪表读数最怕「刷新一下数字就跳」，抖动比慢更烦
+    if (!force && !periodChanged && data.value && updatedAt.value && Date.now() - updatedAt.value < 30_000) return
+    generation += 1
     const requestGeneration = generation
     loading.value = true
     void loadPortfolio()
     try {
-      const res = await api.get('/stats/dashboard')
+      const res = await api.get('/stats/dashboard', {
+        params: { year: period.year, month: period.month },
+      })
       if (requestGeneration !== generation) return
       if (res.data.code === 0) {
         data.value = res.data.data
+        loadedPeriod.value = targetPeriod
         updatedAt.value = Date.now()
         error.value = ''
       } else {
@@ -164,12 +175,13 @@ export const useClusterStore = defineStore('cluster', () => {
     return savingsRate.value >= 30 ? 'ok' : 'amber'
   })
 
-  /* ── 读数 3：本月支出 vs 上月（量程 0–150%，红区 120% 起） ──
-     100% 刻度线 = 与上月持平。这个量程有参照物（上月），不是自我循环。 */
+  /* ── 读数 3：当期支出 vs 上月（量程 0–150%，即 −100% ~ +50%；红区 120% / +20% 起） ──
+     100%（0% 变化）落在 66.67% 刻度线（与上月持平），+20% 落在 80%（红线起点），
+     三者严格对齐同一坐标系。 */
   const expenseChange = computed<number | null>(() => summary.value.expense_change ?? null)
   const expenseGaugePos = computed(() => {
     if (expenseChange.value == null) return 0
-    return 50 + expenseChange.value * 0.833 // 150% 满量程
+    return (100 + expenseChange.value) / 1.5
   })
   const expenseTone = computed<'neutral' | 'amber' | 'redline'>(() => {
     if (expenseChange.value == null) return 'neutral'
@@ -180,6 +192,7 @@ export const useClusterStore = defineStore('cluster', () => {
 
   /** 「更新于 2 分钟前」——仪表读数必须自报新鲜度，否则没人敢信 */
   const freshLabel = computed(() => {
+    void freshTick.value
     if (!updatedAt.value) return '未更新'
     const s = Math.floor((Date.now() - updatedAt.value) / 1000)
     if (s < 45) return '刚刚更新'
@@ -187,6 +200,10 @@ export const useClusterStore = defineStore('cluster', () => {
     if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
     return `${Math.floor(s / 86400)} 天前`
   })
+
+  function tickFreshness() {
+    freshTick.value += 1
+  }
 
   /**
    * 清空读数。登出时调用：store 是同一标签页内的单例，而登出走的是前端路由
@@ -200,6 +217,7 @@ export const useClusterStore = defineStore('cluster', () => {
     portfolioState.value = 'pending'
     error.value = ''
     updatedAt.value = null
+    loadedPeriod.value = null
   }
 
   return {
@@ -211,6 +229,6 @@ export const useClusterStore = defineStore('cluster', () => {
     summary, monthExpense, monthIncome, monthBalance,
     savingsRate, savingsTone,
     expenseChange, expenseGaugePos, expenseTone,
-    freshLabel,
+    freshLabel, tickFreshness,
   }
 })

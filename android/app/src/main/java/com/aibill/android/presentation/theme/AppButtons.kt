@@ -3,6 +3,7 @@ package com.aibill.android.presentation.theme
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +20,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,10 +55,13 @@ fun PrimaryButton(
     tall: Boolean = true,
 ) {
     val base = if (tall) HEIGHT_PRIMARY else HEIGHT_NORMAL
-    val h by animateButtonHeight(base, enabled && !loading)
+    val interactionSource = rememberInteractionSource()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val h by animateButtonHeight(base, pressed && enabled && !loading)
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
+        interactionSource = interactionSource,
         modifier = modifier.heightIn(min = h),
         shape = ButtonShape,
         colors = ButtonDefaults.buttonColors(
@@ -71,7 +74,7 @@ fun PrimaryButton(
             horizontal = Tokens.Spacing.xl,
         ),
     ) {
-        ButtonContent(text, icon, loading, MaterialTheme.colorScheme.onPrimary)
+        ButtonContent(text, icon, loading)
     }
 }
 
@@ -87,10 +90,13 @@ fun SecondaryButton(
     tall: Boolean = false,
 ) {
     val base = if (tall) HEIGHT_PRIMARY else HEIGHT_NORMAL
-    val h by animateButtonHeight(base, enabled && !loading)
+    val interactionSource = rememberInteractionSource()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val h by animateButtonHeight(base, pressed && enabled && !loading)
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled && !loading,
+        interactionSource = interactionSource,
         modifier = modifier.heightIn(min = h),
         shape = ButtonShape,
         colors = ButtonDefaults.filledTonalButtonColors(
@@ -101,7 +107,7 @@ fun SecondaryButton(
             horizontal = Tokens.Spacing.lg,
         ),
     ) {
-        ButtonContent(text, icon, loading, MaterialTheme.colorScheme.onSecondaryContainer)
+        ButtonContent(text, icon, loading)
     }
 }
 
@@ -116,10 +122,13 @@ fun AppOutlinedButton(
     tall: Boolean = false,
 ) {
     val base = if (tall) HEIGHT_PRIMARY else HEIGHT_NORMAL
-    val h by animateButtonHeight(base, enabled)
+    val interactionSource = rememberInteractionSource()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val h by animateButtonHeight(base, pressed && enabled)
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         modifier = modifier.heightIn(min = h),
         shape = ButtonShape,
         colors = ButtonDefaults.outlinedButtonColors(
@@ -133,7 +142,7 @@ fun AppOutlinedButton(
             horizontal = Tokens.Spacing.lg,
         ),
     ) {
-        ButtonContent(text, icon, false, MaterialTheme.colorScheme.primary)
+        ButtonContent(text, icon, false)
     }
 }
 
@@ -173,10 +182,13 @@ fun DangerButton(
     tall: Boolean = false,
 ) {
     val base = if (tall) HEIGHT_PRIMARY else HEIGHT_NORMAL
-    val h by animateButtonHeight(base, enabled && !loading)
+    val interactionSource = rememberInteractionSource()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val h by animateButtonHeight(base, pressed && enabled && !loading)
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
+        interactionSource = interactionSource,
         modifier = modifier.heightIn(min = h),
         shape = ButtonShape,
         colors = ButtonDefaults.buttonColors(
@@ -189,7 +201,7 @@ fun DangerButton(
             horizontal = Tokens.Spacing.xl,
         ),
     ) {
-        ButtonContent(text, icon, loading, MaterialTheme.colorScheme.onError)
+        ButtonContent(text, icon, loading)
     }
 }
 
@@ -200,9 +212,9 @@ fun DangerButton(
  * 高度收缩的物理感比颜色变化更容易被余光捕捉到。
  */
 @Composable
-private fun animateButtonHeight(base: Int, active: Boolean) =
+private fun animateButtonHeight(base: Int, pressed: Boolean) =
     animateDpAsState(
-        targetValue = if (active) (base - 2).dp else base.dp,
+        targetValue = if (pressed) (base - 2).dp else base.dp,
         animationSpec = androidx.compose.animation.core.tween(Tokens.Motion.DURATION_INSTANT),
         label = "buttonPressHeight",
     )
@@ -212,33 +224,32 @@ private fun ButtonContent(
     text: String,
     icon: ImageVector?,
     loading: Boolean,
-    contentColor: androidx.compose.ui.graphics.Color,
 ) {
-    CompositionLocalProvider(LocalContentColor provides contentColor) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(Tokens.IconSize.sm),
-                    strokeWidth = Tokens.Border.thick,
-                    color = contentColor,
-                )
-            } else if (icon != null) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(Tokens.IconSize.sm))
-            }
-            if (icon != null || loading) {
-                androidx.compose.foundation.layout.Spacer(
-                    Modifier.size(Tokens.Spacing.sm),
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
+    // 直接继承 M3 Button 提供的 LocalContentColor（自动区分 enabled / disabled 色彩）
+    val currentColor = LocalContentColor.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(Tokens.IconSize.sm),
+                strokeWidth = Tokens.Border.thick,
+                color = currentColor,
+            )
+        } else if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(Tokens.IconSize.sm))
+        }
+        if (icon != null || loading) {
+            androidx.compose.foundation.layout.Spacer(
+                Modifier.size(Tokens.Spacing.sm),
             )
         }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+        )
     }
 }
 

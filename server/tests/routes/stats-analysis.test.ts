@@ -164,4 +164,33 @@ describe('stats/analysis 的净资产口径', () => {
       expect(await promptText()).toContain('<user_data>')
     }
   })
+
+  it('指定 year/month 时，analysis 与 dashboard 均按目标周期统计而非硬编码当月', async () => {
+    const db = getDb()
+    const uid = (db.prepare('SELECT user_id FROM accounts WHERE id=?').get(secAccId) as { user_id: number }).user_id
+    const cat = db.prepare("SELECT id FROM categories WHERE user_id=? AND type='expense' LIMIT 1").get(uid) as { id: number }
+    db.prepare(
+      `INSERT INTO transactions (user_id, type, amount, category_id, description, date, status)
+       VALUES (?, 'expense', 8800, ?, '历史月测试消费', '2025-03-15', 'confirmed')`,
+    ).run(uid, cat.id)
+
+    const dashRes = await app.inject({
+      method: 'GET',
+      url: '/api/stats/dashboard?year=2025&month=3',
+      headers: authHeaders(token),
+    })
+    expect(dashRes.statusCode).toBe(200)
+    expect(JSON.parse(dashRes.payload).data.summary.expense).toBe(8800)
+
+    const analysisRes = await app.inject({
+      method: 'POST',
+      url: '/api/stats/analysis',
+      headers: authHeaders(token),
+      payload: { type: 'spending', year: 2025, month: 3 },
+    })
+    expect(analysisRes.statusCode).toBe(200)
+    const months = JSON.parse(analysisRes.payload).data.data_summary.months as Array<{ month: string; expense: number }>
+    expect(months[0]).toEqual({ month: '2025-03', expense: 8800, income: 0 })
+    expect(await promptText()).toContain('2025年3月支出分类')
+  })
 })

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
+import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -192,8 +193,31 @@ class TokenManager internal constructor(
         /**
          * 生产用加密存储。**保持 private**：它是加密边界的实现细节，
          * 暴露成 public 等于允许调用方绕过加密。
+         *
+         * 部分 OEM 设备在系统升级/恢复备份后可能触发 KeyStore 损坏（AEADBadTagException /
+         * KeyStoreException / InvalidProtocolBufferException）。捕获后清空损坏的加密文件并重建，
+         * 引导用户重新登录，避免应用陷入无限启动闪退。
          */
         private fun createEncryptedPrefs(context: Context): SharedPreferences {
+            return try {
+                openEncryptedPrefs(context)
+            } catch (e: Exception) {
+                Timber.e(e, "TokenManager: EncryptedSharedPreferences 损坏，重置加密存储并重新初始化")
+                context.deleteSharedPreferences(ENCRYPTED_PREFS_NAME)
+                try {
+                    val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+                    keyStore.load(null)
+                    if (keyStore.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                        keyStore.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+                    }
+                } catch (ksErr: Exception) {
+                    Timber.w(ksErr, "TokenManager: 清理损坏的 MasterKey 失败")
+                }
+                openEncryptedPrefs(context)
+            }
+        }
+
+        private fun openEncryptedPrefs(context: Context): SharedPreferences {
             val masterKey = MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()

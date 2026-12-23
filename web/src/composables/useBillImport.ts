@@ -16,6 +16,7 @@ import { ref, computed } from 'vue'
 import api from '@/api/index'
 import { generateUUID } from '@/utils/uuid'
 import { useToast } from '@/composables/useToast'
+import { useClusterStore } from '@/stores/cluster'
 
 /** 账单来源（决定服务端按哪家的格式解析 CSV） */
 export type ImportSource = 'wechat' | 'alipay'
@@ -249,6 +250,9 @@ export function useBillImport() {
       importResult.value = { success, failed, failedItems: failedIndexes }
       // 部分失败时仍留在预览供重试；已成功行凭相同 ID 不会重复入账。
       imported.value = success > 0 && failed === 0
+      if (success > 0) {
+        useClusterStore().load(true)
+      }
       if (failed > 0) {
         error.value = `${failed} 条未能确认导入结果，可保持内容不变重试；修改前请先核对流水`
         toast.error(error.value)

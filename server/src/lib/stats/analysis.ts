@@ -29,10 +29,23 @@ export interface AnalysisContext {
   prompts: Record<string, string>
 }
 
-export function buildAnalysisContext(db: Db, userId: number): AnalysisContext {
-  const { year, month } = beijingYearMonth()
+export function buildAnalysisContext(
+  db: Db,
+  userId: number,
+  period?: { year?: number; month?: number },
+): AnalysisContext {
+  const current = beijingYearMonth()
+  const year =
+    period?.year != null && Number.isInteger(period.year) && period.year >= 1970 && period.year <= 2100
+      ? period.year
+      : current.year
+  const month =
+    period?.month != null && Number.isInteger(period.month) && period.month >= 1 && period.month <= 12
+      ? period.month
+      : current.month
+  const targetYm = `${year}-${String(month).padStart(2, '0')}`
 
-  // 收集近 4 个月数据（单条 GROUP BY 查询，原 4 次循环已合并）
+  // 收集以目标月为终点的近 4 个月数据（单条 GROUP BY 查询，上界 <= targetYm 避免混入未来月份）
   const monthsData = new Map<string, { expense: number; income: number }>()
   for (let i = 0; i < 4; i++) {
     const m = month - i <= 0 ? month - i + 12 : month - i
@@ -47,10 +60,10 @@ export function buildAnalysisContext(db: Db, userId: number): AnalysisContext {
          FROM transactions
         WHERE user_id = ? AND status = 'confirmed' AND deleted_at IS NULL
           AND type IN ('expense', 'income')
-          AND substr(date, 1, 7) >= ?
+          AND substr(date, 1, 7) >= ? AND substr(date, 1, 7) <= ?
         GROUP BY ym, type`,
     )
-    .all(userId, earliestKey) as Array<{ ym: string; type: string; total: number }>
+    .all(userId, earliestKey, targetYm) as Array<{ ym: string; type: string; total: number }>
   for (const r of rows) {
     const slot = monthsData.get(r.ym)
     if (!slot) continue
@@ -117,7 +130,7 @@ export function buildAnalysisContext(db: Db, userId: number): AnalysisContext {
   }
 
   if (categories.length > 0) {
-    dataLines.push('\n## 本月支出分类')
+    dataLines.push(`\n## ${year}年${month}月支出分类`)
     const totalExp = categories.reduce((s, c) => s + c.total, 0)
     for (const c of categories) {
       const pct = totalExp > 0 ? Math.round((c.total / totalExp) * 100) : 0

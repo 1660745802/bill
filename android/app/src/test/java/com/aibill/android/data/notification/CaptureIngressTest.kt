@@ -1,5 +1,6 @@
 package com.aibill.android.data.notification
 
+import com.aibill.android.data.local.datastore.UserPreferences
 import com.aibill.android.domain.notification.BlockReason
 import com.aibill.android.domain.notification.Capture
 import com.aibill.android.domain.notification.NotificationPrefilter
@@ -7,11 +8,13 @@ import com.aibill.android.domain.notification.NotificationSink
 import com.aibill.android.domain.notification.SourceChannel
 import com.aibill.android.domain.notification.Verdict
 import com.aibill.android.util.AppLogger
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -48,8 +51,35 @@ class CaptureIngressTest {
         receivedAt = 0L,
     )
 
-    private fun ingress(prefilter: NotificationPrefilter, scope: CoroutineScope) =
-        CaptureIngressImpl(prefilter, sink, appLogger, scope, com.aibill.android.data.ownership.CaptureSession())
+    private fun ingress(
+        prefilter: NotificationPrefilter,
+        scope: CoroutineScope,
+        aiParseEnabled: Boolean = true,
+    ): CaptureIngressImpl {
+        val prefs = mockk<UserPreferences>(relaxed = true)
+        every { prefs.aiParseEnabled } returns flowOf(aiParseEnabled)
+        return CaptureIngressImpl(
+            prefilter,
+            sink,
+            appLogger,
+            scope,
+            com.aibill.android.data.ownership.CaptureSession(),
+            prefs,
+        )
+    }
+
+    @Test
+    fun `aiParseEnabled=false 时入口短路，不跑预筛也不路由`() = runTest {
+        var prefilterCalled = false
+        val prefilter = FakePrefilter {
+            prefilterCalled = true
+            Verdict.Pass(it)
+        }
+        val job = ingress(prefilter, backgroundScope, aiParseEnabled = false).admit(capture())
+        job.join()
+        assertFalse(prefilterCalled)
+        assertTrue(sink.received.isEmpty())
+    }
 
     @Test
     fun `Pass 路由到 sink`() = runTest {

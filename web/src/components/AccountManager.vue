@@ -4,8 +4,12 @@ import api from '@/api/index'
 import Money from '@/components/ui/Money.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { useToast } from '@/composables/useToast'
+import { useInvestmentNav } from '@/composables/useInvestmentNav'
+import { useClusterStore } from '@/stores/cluster'
 
 const toast = useToast()
+const { refreshInvestmentNav } = useInvestmentNav()
+const cluster = useClusterStore()
 const accounts = ref<any[]>([])
 const showAdd = ref(false)
 const loading = ref(false)
@@ -75,6 +79,8 @@ async function addAccount() {
     newIcon.value = '💳'
     showAdd.value = false
     await fetchAccounts()
+    void refreshInvestmentNav(true)
+    void cluster.loadPortfolio()
     toast.success(`已添加「${data.data.name}」`)
   } catch { /* 提示见 api 拦截器 */ }
   finally { loading.value = false }
@@ -96,6 +102,8 @@ async function confirmDelete() {
     toast.success(data.message || '已删除')
     pendingDelete.value = null
     await fetchAccounts()
+    void refreshInvestmentNav(true)
+    void cluster.loadPortfolio()
   } catch { /* 提示见 api 拦截器 */ }
   finally { loading.value = false }
 }
@@ -105,6 +113,8 @@ async function restore(acc: any) {
     const { data } = await api.post(`/accounts/${acc.id}/restore`)
     if (data.code !== 0) { toast.error(data.message || '还原失败'); return }
     await fetchAccounts()
+    void refreshInvestmentNav(true)
+    void cluster.loadPortfolio()
     toast.success('已还原')
   } catch { /* 提示见 api 拦截器 */ }
 }
@@ -143,6 +153,8 @@ async function saveEdit() {
     if (data.code !== 0) { toast.error(data.message || '保存失败'); return }
     editingId.value = null
     await fetchAccounts()
+    void refreshInvestmentNav(true)
+    void cluster.loadPortfolio()
   } catch { /* ignore */ }
   finally { loading.value = false }
 }

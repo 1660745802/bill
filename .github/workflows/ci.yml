@@ -7,6 +7,58 @@ on:
     branches: [main, develop]
 
 jobs:
+  server-check:
+    name: Server Typecheck & Test (Node 20)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run unit & integration tests
+        run: npm test
+
+  web-check:
+    name: Web Typecheck & Build (Node 20)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.19'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Vue TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Production build
+        run: npm run build
+
   build-and-test:
     name: Build & Test (JDK 17)
     runs-on: ubuntu-latest

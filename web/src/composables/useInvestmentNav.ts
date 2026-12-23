@@ -30,6 +30,11 @@ export async function refreshInvestmentNav(force = false): Promise<void> {
   }
 }
 
+export function resetInvestmentNav(): void {
+  hasInvestment.value = false
+  loaded = false
+}
+
 export function useInvestmentNav() {
-  return { hasInvestment, refreshInvestmentNav }
+  return { hasInvestment, refreshInvestmentNav, resetInvestmentNav }
 }

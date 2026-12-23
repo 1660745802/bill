@@ -34,6 +34,10 @@ export function isTopModal(id: symbol): boolean {
   return stack.value[stack.value.length - 1] === id
 }
 
+export function hasOpenModal(): boolean {
+  return stack.value.length > 0
+}
+
 /** 每层相差 10，保证后打开的确认框画在已有编辑弹窗之上。 */
 export function modalZIndex(id: symbol): number {
   const index = stack.value.indexOf(id)

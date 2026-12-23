@@ -26,10 +26,13 @@ export async function adminLogRoutes(app: FastifyInstance): Promise<void> {
     const params: any[] = []
 
     if (days) {
-      const rangeDays = Math.min(Math.max(Number(days), 1), 90)
-      const sinceDate = new Date(Date.now() - rangeDays * 86400000).toISOString().slice(0, 19).replace('T', ' ')
-      conditions.push('created_at >= ?')
-      params.push(sinceDate)
+      const parsedDays = Number(days)
+      if (Number.isFinite(parsedDays)) {
+        const rangeDays = Math.min(Math.max(parsedDays, 1), 90)
+        const sinceDate = new Date(Date.now() - rangeDays * 86400000).toISOString().slice(0, 19).replace('T', ' ')
+        conditions.push('created_at >= ?')
+        params.push(sinceDate)
+      }
     }
     if (level && ['info', 'warn', 'error'].includes(level)) {
       conditions.push('level = ?')

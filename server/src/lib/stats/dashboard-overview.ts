@@ -61,7 +61,7 @@ export function buildDashboardOverview(ctx: DashboardCtx): DashboardOverview {
   const prevMonth = month === 1 ? 12 : month - 1
   const prevYear = month === 1 ? year - 1 : year
   const prevStartDate = `${prevYear}-${String(prevMonth).padStart(2, '0')}-01`
-  const prevLastDay = new Date(prevYear, prevMonth, 0).getDate()
+  const prevLastDay = new Date(Date.UTC(prevYear, prevMonth, 0)).getUTCDate()
   const prevEndDate = `${prevYear}-${String(prevMonth).padStart(2, '0')}-${String(prevLastDay).padStart(2, '0')}`
 
   const prevRows = db
@@ -133,11 +133,9 @@ export function buildDashboardOverview(ctx: DashboardCtx): DashboardOverview {
   }
 
   // === 3. 7天支出趋势 ===
-  // 以 ctx 里那**一个** `today` 为基准推 7 天。
-  // 以前这里是 `dateOffset(-6)` + 循环里再调 7 次 `dateOffset()`，每次各自取一次
-  // `Date.now()`；跨北京午夜时最后一个点会落到下面 SQL 的窗口之外（`today` 更早）
-  // 而恒显示 0。同一个响应里的日期必须出自同一个基准。
-  const trendDates = Array.from({ length: 7 }, (_, i) => addDaysTo(today, i - 6))
+  // 当月以 today 为锚，历史月以该月末 endDate 为锚（保证切换历史周期时趋势图与所选月份一致）。
+  const trendAnchor = today >= startDate && today <= endDate ? today : endDate
+  const trendDates = Array.from({ length: 7 }, (_, i) => addDaysTo(trendAnchor, i - 6))
   const sevenDaysAgoStr = trendDates[0]!
 
   const trendRows = db
@@ -150,7 +148,7 @@ export function buildDashboardOverview(ctx: DashboardCtx): DashboardOverview {
        GROUP BY date
        ORDER BY date ASC`,
     )
-    .all(userId, sevenDaysAgoStr, today) as Array<{ date: string; total: number }>
+    .all(userId, sevenDaysAgoStr, trendAnchor) as Array<{ date: string; total: number }>
 
   const trendMap = new Map(trendRows.map((r) => [r.date, r.total]))
   const trend_7days: Array<{ date: string; total: number }> = trendDates.map((dateStr) => ({

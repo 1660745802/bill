@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, computed, nextTick, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter, RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useQuickEntry } from '@/composables/useQuickEntry'
+import { hasOpenModal } from '@/composables/useModalStack'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import ToastHost from '@/components/ui/ToastHost.vue'
 import ConfirmHost from '@/components/ui/ConfirmHost.vue'
@@ -56,11 +57,13 @@ onMounted(async () => {
   document.addEventListener('focusin', syncMobileViewport)
   document.addEventListener('focusout', onFocusOut)
   syncMobileViewport()
-  void refreshInvestmentNav()
+  if (auth.isAuthenticated) void refreshInvestmentNav()
 })
 // 每次换页顺手复核一次（有缓存，不会每次都打接口）：
-// 用户在资产页把账户改成理财投资后，侧栏要跟上
-watch(() => route.path, () => { void refreshInvestmentNav() })
+// 用户在资产页把账户改成理财投资后，侧栏要跟上；未登录访客页不发请求避免 401
+watch(() => route.path, () => {
+  if (auth.isAuthenticated) void refreshInvestmentNav()
+})
 onUnmounted(() => {
   document.removeEventListener('keydown', onGlobalKey)
   window.visualViewport?.removeEventListener('resize', syncMobileViewport)
@@ -85,7 +88,8 @@ onUnmounted(() => {
 const SHORTCUT_TABS: string[] = ['/ledger', '/overview', '/ai']
 
 function onGlobalKey(e: KeyboardEvent) {
-  if (quick.state.open) return // 弹层开着时让位给它自己的 Esc / ↵
+  if (!auth.isAuthenticated || route.meta.guest) return
+  if (quick.state.open || hasOpenModal()) return // 弹层或确认框开着时让位给它自己的 Esc / ↵
   const t = e.target as HTMLElement | null
   const typing = !!t && (
     t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
@@ -296,6 +300,7 @@ const TABS = computed(() => mobileTabs())
       <QuickEntry
         v-if="quick.state.open && route.path !== '/'"
         @close="quick.close()"
+        @saved="quick.notifySaved()"
       />
     </div>
 

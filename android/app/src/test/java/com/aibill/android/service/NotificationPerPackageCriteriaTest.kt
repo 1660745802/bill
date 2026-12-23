@@ -192,7 +192,7 @@ class NotificationPerPackageCriteriaTest {
         assertFalse(passes(wechatRule, "张三", "张三 明天吃饭"))
         assertFalse(legacyJudge("com.tencent.mm", "张三", "张三 今天下班一起吃饭吗"))
         // 表情消息不能被当成 [转账] 前缀放行
-        assertFalse(legacyJudge("com.tencent.mm", "儒宝", "儒宝 [偷笑][偷笑]"))
+        assertFalse(legacyJudge("com.tencent.mm", "好友A", "好友A [偷笑][偷笑]"))
     }
 
     @Test

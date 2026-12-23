@@ -261,7 +261,7 @@
       "id": "nls-wechat-share-link",
       "note": "微信好友分享的商品卡片带 [链接] 与商品价，不是账单（线上误入库 2 笔）",
       "channel": "nls",
-      "text": "儒宝 [链接] 22.39元 【正版】冬日美拉德赛特嘟嘟爆炸头小雀斑毛绒饰品挂件钥匙扣礼物 拼多多",
+      "text": "好友A [链接] 22.39元 【示例】毛绒饰品挂件钥匙扣礼物 拼多多",
       "expect_tier": 0,
       "expect_reason": "share_link",
       "tags": [

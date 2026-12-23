@@ -40,7 +40,7 @@ describe('Export Routes', () => {
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toContain('text/csv')
     expect(res.payload.startsWith('\uFEFF')).toBe(true)
-    expect(res.payload.split('\n')[0]!.slice(1)).toBe('日期,类型,金额(元),分类,账户,描述')
+    expect(res.payload.split('\n')[0]!.slice(1)).toBe('日期,时间,类型,金额(元),分类,账户,转入账户,描述,标签,来源')
   })
 
   it('公式注入：= + - @ 开头的描述不得以原样出现在单元格开头', async () => {
@@ -70,5 +70,9 @@ describe('Export Routes', () => {
     expect(body.transactions).toHaveLength(4)
     expect(body.transactions.map((t: { description: string }) => t.description)).toContain("=cmd|' /C calc'!A1")
     expect(body.categories.length).toBeGreaterThan(0)
+    expect(Array.isArray(body.investments)).toBe(true)
+    expect(Array.isArray(body.asset_snapshots)).toBe(true)
+    expect(Array.isArray(body.user_settings)).toBe(true)
+    expect(Array.isArray(body.ai_memories)).toBe(true)
   })
 })

@@ -86,7 +86,7 @@ class AppLogger @Inject constructor(
         return buildString {
             appendLine("=== AIBILL 日志导出 ===")
             appendLine("导出时间: ${formatTimestamp(System.currentTimeMillis(), EXPORT_TIME_FORMAT)}")
-            appendLine("共 $logs 条（上限 $limit，已按时间倒序）")
+            appendLine("共 ${logs.size} 条（上限 $limit，已按时间倒序）")
             appendLine()
             for (log in logs) {
                 val time = formatTimestamp(log.timestamp, LOG_TIME_FORMAT)

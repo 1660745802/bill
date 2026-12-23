@@ -36,7 +36,7 @@ const toast = useToast()
 const examplePhrases = [
   { text: '午饭 32', desc: '最简单的记账' },
   { text: '打车 15 支付宝', desc: '指定账户' },
-  { text: '午饭32', desc: '一句话记一笔' },
+  { text: '咖啡 18 微信', desc: '日常消费' },
   { text: '发工资 12000', desc: '记一笔收入' },
 ]
 
@@ -324,8 +324,8 @@ function finish() {
             v-model="trialInput"
             type="text"
             class="field !h-12 !text-base"
-            placeholder="早餐8，咖啡18，地铁4"
-            @keyup.enter="trialParse"
+            placeholder="打车去机场 45 支付宝"
+            @keydown.enter="(e: KeyboardEvent) => { if (!e.isComposing) trialParse() }"
           />
 
           <ul v-if="!trialParsed" class="grid grid-cols-2 gap-2 mt-3">

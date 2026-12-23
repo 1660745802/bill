@@ -194,7 +194,7 @@ class NotificationPrefilterImpl @Inject constructor(
             block(
                 capture,
                 BlockReason.SUMMARY_REPORT,
-                "汇总/日报通知（非单笔交易）: pkg=$packageName text=${fullText.take(50)}",
+                "汇总/日报通知（非单笔交易）: pkg=$packageName text=${AppLogger.redact(fullText)}",
                 rules = rules,
             )?.let { return it }
         }
@@ -206,7 +206,7 @@ class NotificationPrefilterImpl @Inject constructor(
             block(
                 capture,
                 BlockReason.PROMO_SENTENCE,
-                "促销推送拦截: pkg=$packageName text=${fullText.take(50)}",
+                "促销推送拦截: pkg=$packageName text=${AppLogger.redact(fullText)}",
                 rules = rules,
             )?.let { return it }
         }
@@ -216,7 +216,7 @@ class NotificationPrefilterImpl @Inject constructor(
             block(
                 capture,
                 BlockReason.MARKETING,
-                "营销推送拦截: pkg=$packageName text=${fullText.take(50)}",
+                "营销推送拦截: pkg=$packageName text=${AppLogger.redact(fullText)}",
                 rules = rules,
             )?.let { return it }
         }
@@ -226,7 +226,8 @@ class NotificationPrefilterImpl @Inject constructor(
             block(
                 capture,
                 BlockReason.NOT_FINANCIAL,
-                "排除(非账务): pkg=$packageName title=${capture.title.take(30)} text=${fullText.take(50)}",
+                "排除(非账务): pkg=$packageName title=${AppLogger.redact(capture.title)} " +
+                    "text=${AppLogger.redact(fullText)}",
                 rules = rules,
             )?.let { return it }
         }
@@ -239,7 +240,8 @@ class NotificationPrefilterImpl @Inject constructor(
         }
         appLogger.info(
             tag,
-            "✓通过过滤: pkg=$packageName title=${capture.title.take(30)} fullText=${fullText.take(80)}"
+            "✓通过过滤: pkg=$packageName title=${AppLogger.redact(capture.title)} " +
+                "fullText=${AppLogger.redact(fullText)}"
         )
 
         // 8. 长窗内容记忆：同一条内容 5 分钟内不重复调 AI。仅 NLS。
@@ -298,7 +300,7 @@ class NotificationPrefilterImpl @Inject constructor(
                 capture,
                 BlockReason.PRECHECK,
                 "云控 precheck 拦截: rule=${verdict.ruleId} tier=${verdict.tier} " +
-                    "pkg=$packageName text=${fullText.take(50)}",
+                    "pkg=$packageName text=${AppLogger.redact(fullText)}",
                 // 键就是服务端 rule_id（`precheck.<reason>`），⑤ 对账无需映射表
                 statsKey = verdict.ruleId,
                 tier = verdict.tier,
@@ -497,7 +499,7 @@ class NotificationPrefilterImpl @Inject constructor(
             appLogger.info(
                 capture.channel.logTag,
                 "归表 forward，不拦（交服务端预筛判）: rule=$statsKey pkg=${capture.packageName} " +
-                    "text=${capture.fullText.take(50)}",
+                    "text=${AppLogger.redact(capture.fullText)}",
             )
             null
         }

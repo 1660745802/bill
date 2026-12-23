@@ -116,7 +116,7 @@ describe('资产工作台 · 手动快照', () => {
     expect(JSON.parse(res.payload).code).toBe(2001)
   })
 
-  it('允许补录历史日期（快照是采样不是流水，漏了能补）', async () => {
+  it('允许补录历史日期且不覆盖当前实时余额（快照是采样不是流水，漏了能补）', async () => {
     const bank = accs.find((a) => a.name === '银行卡')!
     const res = JSON.parse(
       (
@@ -132,6 +132,9 @@ describe('资产工作台 · 手动快照', () => {
     expect(res.data.date).toBe('2026-10-01')
     const curve = res.data.portfolio.curve
     expect(curve[0].date).toBe('2026-10-01')
+    // 回归：2026-10-01 早于已有的 2026-10-10 快照，只写历史快照，不得覆盖当前余额 250000
+    const liveBank = res.data.portfolio.accounts.find((x: any) => x.accountId === bank.id)
+    expect(liveBank.cash).toBe(250000)
   })
 
   it('非安全整数的余额应被拒（否则 SQLite 把 INTEGER 列存成 REAL，净资产带浮点误差）', async () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 /**
  * 刻度带 gauge：仪表读数的身份件。
  *
@@ -33,12 +34,13 @@ const props = withDefaults(defineProps<{
 })
 
 const clamp = (v: number) => Math.max(0, Math.min(100, v))
-const needleClass = {
+const TONE_CLASS: Record<'neutral' | 'amber' | 'redline' | 'ok', string> = {
   neutral: '',
   amber: 'gauge-needle-amber',
   redline: 'gauge-needle-redline',
   ok: 'gauge-needle-ok',
-}[props.tone]
+}
+const needleClass = computed(() => TONE_CLASS[props.tone])
 </script>
 
 <template>

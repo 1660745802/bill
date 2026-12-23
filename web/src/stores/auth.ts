@@ -4,6 +4,7 @@ import { PERIOD_KEY, usePeriodStore } from './period'
 import { LEDGER_STATE_KEY, useLedgerStore } from './ledger'
 import { QUICK_DRAFT_KEY, useQuickEntry } from '@/composables/useQuickEntry'
 import { useClusterStore } from './cluster'
+import { resetInvestmentNav } from '@/composables/useInvestmentNav'
 import api from '@/api/index'
 
 export interface User {
@@ -49,6 +50,7 @@ export const useAuthStore = defineStore('auth', () => {
     usePeriodStore().reset()
     useClusterStore().reset()
     useQuickEntry().close()
+    resetInvestmentNav()
   }
 
   async function login(username: string, password: string) {

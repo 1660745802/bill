@@ -1,5 +1,6 @@
 package com.aibill.android.data.notification
 
+import com.aibill.android.data.local.datastore.UserPreferences
 import com.aibill.android.di.ApplicationScope
 import com.aibill.android.data.ownership.CaptureSession
 import com.aibill.android.domain.notification.Capture
@@ -11,6 +12,7 @@ import com.aibill.android.util.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,6 +35,7 @@ class CaptureIngressImpl @Inject constructor(
     private val appLogger: AppLogger,
     @ApplicationScope private val scope: CoroutineScope,
     private val captureSession: CaptureSession,
+    private val userPreferences: UserPreferences,
 ) : CaptureIngress {
 
     override fun admit(capture: Capture): Job {
@@ -41,6 +44,10 @@ class CaptureIngressImpl @Inject constructor(
             val tag = capture.channel.logTag
             try {
                 captureSession.run(owner) {
+                    // 用户关闭「通知 AI 解析」时在入口直接短路：不跑预筛、不采样本、不上传原文
+                    if (!userPreferences.aiParseEnabled.first()) {
+                        return@run
+                    }
                     when (val verdict = prefilter.evaluate(capture)) {
                         is Verdict.Block ->
                             appLogger.debug(tag, "预筛拦截(${verdict.reason}): pkg=${capture.packageName}")

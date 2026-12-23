@@ -1,5 +1,5 @@
-import Fastify from 'fastify'
-import cors from '@fastify/cors'
+import Fastify, { type FastifyRequest } from 'fastify'
+import cors, { type FastifyCorsOptions } from '@fastify/cors'
 import { config, validateStartupConfig, PLACEHOLDER_ADMIN_PASSWORDS } from './config.js'
 import { registerRoutes } from './routes/index.js'
 import { initDb, closeDb } from './db/index.js'
@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 
-const app = Fastify({ logger: true })
+const app = Fastify({ logger: true, trustProxy: config.trustProxy })
 
 async function start(): Promise<void> {
   // 生产环境拒绝不安全的 JWT 密钥，必须早于 initDb 内部的目录创建 / migration / seed。
@@ -40,28 +40,39 @@ async function start(): Promise<void> {
   ensureDefaultNotificationRules()
 
   await app.register(cors, {
-    origin: (origin, cb) => {
-      // 同源请求（curl/Postman）允许无 Origin header
+    delegator: (
+      request: FastifyRequest,
+      callback: (err: Error | null, options?: FastifyCorsOptions) => void,
+    ) => {
+      const origin = request.headers.origin
+      // 无 Origin（原生 App / curl）直接放行
       if (!origin) {
-        cb(null, true)
+        callback(null, { origin: true, credentials: false })
         return
       }
-      // 配置了 '*' 或 origin 在白名单内 → 允许
-      if (config.corsOrigins.includes('*') || config.corsOrigins.includes(origin)) {
-        cb(null, true)
+      // 同源请求（如 Web SPA 托管在同域/Tailscale/局域网 IP 上的 POST/PUT/DELETE）自动放行
+      let isSameOrigin = false
+      try {
+        const originHost = new URL(origin).host.toLowerCase()
+        const reqHost = (request.headers.host || '').toLowerCase()
+        if (reqHost && originHost === reqHost) {
+          isSameOrigin = true
+        } else if (config.trustProxy) {
+          const fwdHost = String(request.headers['x-forwarded-host'] ?? '').split(',')[0]?.trim().toLowerCase()
+          if (fwdHost && originHost === fwdHost) isSameOrigin = true
+        }
+      } catch {
+        // 非法 Origin URL 视为非同源
+      }
+      if (isSameOrigin || config.corsOrigins.includes('*') || config.corsOrigins.includes(origin)) {
+        callback(null, { origin: true, credentials: false })
         return
       }
       // 403，不是框架默认的 500：这是策略拒绝（origin 不在白名单），不是服务端故障。
-      // 用 500 会有两个副作用：客户端把「配错了 CORS」当服务异常（API.md §0.2 中
-      // 403 才是权限不足）；且 onResponse 钩子把它记成 error 级 app_logs，
-      // 任意跨域请求（无认证）都能往生产库刷错误日志。
       const denied = new Error('CORS not allowed') as Error & { statusCode: number }
       denied.statusCode = 403
-      cb(denied, false)
+      callback(denied, { origin: false, credentials: false })
     },
-    // 不需要 credentials：项目用 JWT Bearer header（localStorage），
-    // 不依赖 cookie。开启 credentials 会与 origin: '*' 冲突。
-    credentials: false,
   })
 
   // Multipart 支持（用于文件上传）
@@ -149,30 +160,44 @@ async function start(): Promise<void> {
   // 避免其启动时缓存目录列表导致新上传的 APK 必须重启才能下载）
   app.get('/updates/:filename', async (request, reply) => {
     const filename = (request.params as { filename: string }).filename
-    // 防 path traversal
-    if (!filename || filename.includes('/') || filename.includes('..') || filename.includes('\\')) {
+    // 防 path traversal，且仅允许分发 .apk 文件
+    if (
+      !filename ||
+      filename.includes('/') ||
+      filename.includes('..') ||
+      filename.includes('\\') ||
+      !filename.endsWith('.apk')
+    ) {
       reply.code(400).send({ code: 4000, data: null, message: 'invalid filename' })
       return
     }
     const filepath = path.join(config.updatesDir, filename)
-    // 限定在 updatesDir 下，防 symlink 跳出
-    const resolved = path.resolve(filepath)
-    const resolvedRoot = path.resolve(config.updatesDir)
-    if (!resolved.startsWith(resolvedRoot + path.sep) && resolved !== resolvedRoot) {
-      reply.code(400).send({ code: 4000, data: null, message: 'invalid path' })
-      return
-    }
     if (!fs.existsSync(filepath)) {
       reply.code(404).send({ code: 4004, data: null, message: 'file not found' })
       return
     }
+    // 使用 realpathSync 真正解引符号链接，防止 symlink 跳出 updatesDir
+    let realFile: string
+    let realRoot: string
+    try {
+      realFile = fs.realpathSync(filepath)
+      realRoot = fs.realpathSync(config.updatesDir)
+    } catch {
+      reply.code(404).send({ code: 4004, data: null, message: 'file not found' })
+      return
+    }
+    if (!realFile.startsWith(realRoot + path.sep)) {
+      reply.code(400).send({ code: 4000, data: null, message: 'invalid path' })
+      return
+    }
+    const stat = fs.statSync(realFile)
+    if (!stat.isFile()) {
+      reply.code(404).send({ code: 4004, data: null, message: 'file not found' })
+      return
+    }
     reply.type('application/vnd.android.package-archive')
-    reply.header('Content-Length', fs.statSync(filepath).size.toString())
-    // 注意：这里只是整文件流式发送，Node/Fastify **不处理 Range 头**——
-    // 即「断点续传」并未实现（实测 Range: bytes=2-4 返回 200 而非 206，
-    // 无 Content-Range/Accept-Ranges）。Android 客户端要 resume 得自己实现
-    // 206/Content-Range，或把这段换成 @fastify/static 的 sendFile（它支持 Range）。
-    return reply.send(fs.createReadStream(filepath))
+    reply.header('Content-Length', stat.size.toString())
+    return reply.send(fs.createReadStream(realFile))
   })
 
   const hasPublicDir = fs.existsSync(publicDir)

@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/api/index'
 import { useConfirm } from '@/composables/useConfirm'
+import { useClusterStore } from '@/stores/cluster'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import SheetRow from '@/components/ui/SheetRow.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -15,6 +16,7 @@ import type { Transaction } from '@/api/types'
 
 const router = useRouter()
 const confirm = useConfirm()
+const cluster = useClusterStore()
 
 const transactions = ref<Transaction[]>([])
 const loading = ref(false)
@@ -52,6 +54,8 @@ async function handleRestore(id: number) {
   try {
     const { data } = await api.post(`/transactions/${id}/restore`)
     if (data.code === 0) {
+      if (transactions.value.length <= 1 && page.value > 1) page.value -= 1
+      cluster.load(true)
       fetchData()
     }
   } catch { /* ignore */ }
@@ -67,6 +71,7 @@ async function handlePermanentDelete(id: number) {
   try {
     const { data } = await api.delete(`/transactions/${id}/permanent`)
     if (data.code === 0) {
+      if (transactions.value.length <= 1 && page.value > 1) page.value -= 1
       fetchData()
     }
   } catch { /* ignore */ }

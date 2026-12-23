@@ -16,6 +16,7 @@ import com.aibill.android.data.remote.dto.request.TransactionItemRequest
 import com.aibill.android.data.remote.dto.response.TransactionDto
 import com.aibill.android.domain.model.Result
 import com.aibill.android.domain.model.TransactionType
+import com.aibill.android.domain.record.CapturedNotification
 import com.aibill.android.domain.record.RecordFailure
 import com.aibill.android.domain.record.RecordIntent
 import com.aibill.android.domain.record.RecordIntake
@@ -261,7 +262,8 @@ class RecordIntakeImpl @Inject constructor(
             categoryLearningEngine.learnFromCorrection(intent.description.trim(), predictedCategoryId)
         }
 
-        // 轻量反馈通知（隐私档写死 false，与原实现一致）：见意图 KDoc
+        // 轻量反馈通知遵循用户隐私遮罩设置
+        val privacyMode = userPreferences.notificationPrivacy.first()
         NotificationHelper.showAutoRecordedNotification(
             context = context,
             // 使用不同 id 避免与原确认通知冲突
@@ -270,7 +272,7 @@ class RecordIntakeImpl @Inject constructor(
             description = booked.description,
             categoryName = booked.categoryName,
             source = sourceDetail,
-            privacyMode = false,
+            privacyMode = privacyMode,
         )
         return RecordOutcome(clientId = clientId, alreadyRecorded = cached.duplicate)
     }
@@ -507,6 +509,51 @@ class RecordIntakeImpl @Inject constructor(
         val duplicate: Boolean = false,
     )
 
+    override suspend fun syncPendingReview(
+        clientId: String,
+        captured: CapturedNotification,
+        amount: Int,
+        type: String,
+        categoryId: Int?,
+        description: String?,
+    ): Boolean {
+        if (amount <= 0) return false
+        return try {
+            captureSession.run {
+                val moment = recordClock.at(captured.receivedAt)
+                val sourceDetail = NotificationSourceMapping.friendlyName(
+                    captured.packageName,
+                    ruleSource.snapshot().sourceMapping,
+                )
+                val req = CreateTransactionRequest(
+                    items = listOf(
+                        TransactionItemRequest(
+                            clientId = clientId,
+                            source = SOURCE_APP_NOTIFICATION,
+                            sourceDetail = sourceDetail,
+                            type = type.takeIf { it in setOf("expense", "income", "transfer") } ?: "expense",
+                            amount = amount,
+                            categoryId = categoryId,
+                            description = description,
+                            date = moment.date,
+                            time = moment.time,
+                            clientCreatedAt = moment.instant.toString(),
+                            aiRawInput = captured.content,
+                            status = STATUS_PENDING,
+                        ),
+                    ),
+                )
+                val resp = transactionApi.createTransactions(req)
+                resp.code == 0
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.d(e, "RecordIntake: 待审候选上云失败（保留本地待审） clientId=$clientId")
+            false
+        }
+    }
+
     /** clientId = UUID v4（幂等与撤销的唯一凭据，架构决策 #6） */
     private fun newClientId(): String = UUID.randomUUID().toString()
 
@@ -515,6 +562,7 @@ class RecordIntakeImpl @Inject constructor(
 
     private companion object {
         const val SOURCE_APP_NOTIFICATION = "app_notification"
+        const val STATUS_PENDING = "pending"
 
         /**
          * 外部 Intent（Tasker / 快捷指令）路径的 `source`。

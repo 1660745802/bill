@@ -21,9 +21,8 @@ import com.aibill.android.service.UpdateManager
 object UpdateNotifier {
     private const val CHANNEL_ID = "aibill_update"
     private const val CHANNEL_NAME = "应用更新"
-    // P2-1 集中管理通知 ID：避免不同来源的通知互相冲撞；下载进度通知由
-    // DownloadManager 自带（不同 channel），不冲突。
-    private const val NOTIFICATION_ID = 70001
+    // 与 QuickEntryService(70001) 分开，避免更新提醒覆盖常驻快捷记账通知
+    private const val NOTIFICATION_ID = 70002
 
     fun showUpdateNotification(context: Context, info: UpdateManager.UpdateInfo) {
         ensureChannel(context)

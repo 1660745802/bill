@@ -83,10 +83,10 @@ fun NavHostController.navigateToLoginAfterServerConfig() {
     }
 }
 
-/** 注册成功：清栈跳首页 */
+/** 注册成功：连同 Login 一并清栈跳首页，避免按返回键退回登录页 */
 fun NavHostController.navigateToHomeAfterRegister() {
     navigate(Route.Home) {
-        popUpTo(Route.Register) { inclusive = true }
+        popUpTo(Route.Login) { inclusive = true }
         launchSingleTop = true
     }
 }

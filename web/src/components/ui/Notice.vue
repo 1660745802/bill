@@ -5,7 +5,9 @@ withDefaults(defineProps<{
   tone?: 'neutral' | 'warn' | 'danger' | 'info' | 'success'
   /** 省略图标时用纯文本条 */
   dense?: boolean
-}>(), { tone: 'neutral', dense: false })
+  /** 允许用户点击关闭 */
+  closable?: boolean
+}>(), { tone: 'neutral', dense: false, closable: false })
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -25,7 +27,7 @@ const ICON: Record<string, string> = {
       <slot />
     </div>
     <button
-      v-if="$slots.close"
+      v-if="closable || $slots.close"
       type="button"
       class="shrink-0 opacity-50 hover:opacity-100 transition"
       aria-label="关闭"

@@ -237,7 +237,7 @@ function cancelManual() {
           v-model="input"
           rows="3"
           class="composer mt-3"
-          placeholder="午饭 32，打车 15"
+          placeholder="午饭 32 微信"
           :disabled="loading || confirming"
           @input="autoGrow"
           @keydown="onKeydown"
@@ -252,7 +252,7 @@ function cancelManual() {
             >
               <span
                 v-if="loading"
-                class="inline-block w-3.5 h-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin"
+                class="inline-block w-3.5 h-3.5 rounded-full border-2 border-current/30 border-t-current animate-spin"
               />
               <AppIcon v-else name="spark" :size="14" />
               {{ loading ? 'AI 正在拆解…' : '解析' }}
@@ -278,7 +278,7 @@ function cancelManual() {
       </div>
     </section>
 
-    <Notice v-if="error" tone="danger" @close="error = ''">{{ error }}</Notice>
+    <Notice v-if="error" tone="danger" closable @close="error = ''">{{ error }}</Notice>
 
     <!-- 解析结果：请求期间冻结编辑/取消，避免回包清掉另一个草稿。 -->
     <fieldset v-if="parsedItems.length" :disabled="confirming" :aria-busy="confirming" class="min-w-0">
@@ -315,7 +315,7 @@ function cancelManual() {
         ruled
         icon="pen"
         title="今天还没有记账"
-        description="在上面写一句话，比如「午饭 32，打车 15」"
+        description="在上面写一句话，比如「午饭 32 微信」"
       />
 
       <template v-else>
@@ -334,7 +334,10 @@ function cancelManual() {
               {{ tx.category_name }}<template v-if="tx.account_name"> · {{ tx.account_name }}</template>
             </span>
           </span>
-          <Money :value="tx.amount" :tone="tx.type === 'expense' ? 'expense' : 'income'" />
+          <Money
+            :value="tx.amount"
+            :tone="tx.type === 'expense' ? 'expense' : tx.type === 'income' ? 'income' : 'neutral'"
+          />
         </SheetRow>
       </template>
     </section>

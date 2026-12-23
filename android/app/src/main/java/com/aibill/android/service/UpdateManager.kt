@@ -3,7 +3,9 @@ package com.aibill.android.service
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.aibill.android.BuildConfig
 import com.aibill.android.data.remote.api.AppUpdateApi
@@ -13,6 +15,7 @@ import com.aibill.android.data.remote.api.GithubReleaseDto
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import java.io.File
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,6 +42,7 @@ class UpdateManager @Inject constructor(
         val apkSize: Long,
         val source: Source = Source.UNKNOWN,
         val forceUpdate: Boolean = false,
+        val apkSha256: String? = null,
     )
 
     /** 更新源标识（诊断 / 未来统计用） */
@@ -176,6 +180,7 @@ class UpdateManager @Inject constructor(
             apkSize = apkSize ?: 0,
             source = source,
             forceUpdate = forceUpdate,
+            apkSha256 = apkSha256,
         )
     }
 
@@ -205,15 +210,15 @@ class UpdateManager @Inject constructor(
             val safeVersion = info.versionName.filter { it.isLetterOrDigit() || it in "._-" }
                 .ifEmpty { "unknown" }
             val fileName = "aibill-$safeVersion.apk"
-            // 清理旧的下载文件
-            val destDir = context.getExternalFilesDir(null)
+            // 清理旧的下载文件（隔离在外部私有 apk/ 子目录，与 FileProvider path 对应）
+            val destDir = context.getExternalFilesDir(APK_SUBDIR)
             File(destDir, fileName).takeIf { it.exists() }?.delete()
 
             val request = DownloadManager.Request(Uri.parse(info.apkUrl))
                 .setTitle("AIBILL 更新 ${info.versionName}")
                 .setDescription("正在下载新版本…")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(context, null, fileName)
+                .setDestinationInExternalFilesDir(context, APK_SUBDIR, fileName)
                 .setMimeType(APK_MIME)
 
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -224,6 +229,7 @@ class UpdateManager @Inject constructor(
                 DownloadCompleteReceiver.Companion.PendingEntry(
                     fileName = fileName,
                     registeredAt = System.currentTimeMillis(),
+                    expectedSha256 = info.apkSha256,
                 )
             Timber.d("UpdateManager: download started id=$downloadId version=${info.versionName} source=${info.source}")
         } catch (e: Exception) {
@@ -235,10 +241,17 @@ class UpdateManager @Inject constructor(
         private const val OWNER = "1660745802"
         private const val REPO = "bill"
         const val APK_MIME = "application/vnd.android.package-archive"
+        const val APK_SUBDIR = "apk"
+        private const val HASH_BUFFER_SIZE = 8192
 
-        /** 触发系统安装器 */
-        fun installApk(context: Context, apkFile: File) {
+        /** 校验 APK 完整性与归属（SHA-256 + 包名 + 签名证书），通过后才触发系统安装器 */
+        fun installApk(context: Context, apkFile: File, expectedSha256: String? = null) {
             try {
+                if (!verifyApkBeforeInstall(context, apkFile, expectedSha256)) {
+                    Timber.e("UpdateManager: APK 安全校验失败，已删除文件 path=${apkFile.name}")
+                    apkFile.delete()
+                    return
+                }
                 val uri = FileProvider.getUriForFile(
                     context, "${context.packageName}.fileprovider", apkFile,
                 )
@@ -250,6 +263,88 @@ class UpdateManager @Inject constructor(
             } catch (e: Exception) {
                 Timber.e(e, "UpdateManager: install failed")
             }
+        }
+
+        private fun verifyApkBeforeInstall(
+            context: Context,
+            apkFile: File,
+            expectedSha256: String?,
+        ): Boolean {
+            if (!apkFile.isFile) return false
+            if (!expectedSha256.isNullOrBlank()) {
+                val actual = sha256Of(apkFile)
+                if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+                    Timber.w("UpdateManager: APK SHA-256 不匹配 expected=$expectedSha256 actual=$actual")
+                    return false
+                }
+            }
+            val pm = context.packageManager
+            val archiveInfo = readArchiveSigningInfo(pm, apkFile.absolutePath) ?: run {
+                Timber.w("UpdateManager: 无法解析 APK 包信息")
+                return false
+            }
+            if (archiveInfo.packageName != context.packageName) {
+                Timber.w(
+                    "UpdateManager: APK 包名不匹配 expected=${context.packageName} actual=${archiveInfo.packageName}",
+                )
+                return false
+            }
+            val installedDigests = installedSigningDigests(pm, context.packageName)
+            val archiveDigests = signingDigestsOf(archiveInfo)
+            if (installedDigests.isEmpty() || archiveDigests != installedDigests) {
+                Timber.w("UpdateManager: APK 签名证书与当前应用不一致，拒绝安装")
+                return false
+            }
+            return true
+        }
+
+        private fun sha256Of(file: File): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(HASH_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    md.update(buf, 0, read)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        @Suppress("DEPRECATION")
+        private fun readArchiveSigningInfo(
+            pm: PackageManager,
+            apkPath: String,
+        ): android.content.pm.PackageInfo? {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        private fun installedSigningDigests(pm: PackageManager, packageName: String): Set<String> {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            }
+            return signingDigestsOf(info)
+        }
+
+        @Suppress("DEPRECATION")
+        private fun signingDigestsOf(info: android.content.pm.PackageInfo): Set<String> {
+            val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners ?: info.signingInfo?.signingCertificateHistory
+            } else {
+                info.signatures
+            } ?: return emptySet()
+            val md = MessageDigest.getInstance("SHA-256")
+            return sigs.map { sig ->
+                md.reset()
+                md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }.toSet()
         }
 
         /**

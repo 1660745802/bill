@@ -50,12 +50,12 @@
 
 ### 2.2 categories
 - 默认支出 12 项（餐饮/交通/购物/住房/娱乐/医疗/教育/通讯/日用/服饰/人情/其他）
-- 默认收入 7 项（工资/奖金/理财/兼职/退款/其他/其他）
+- 默认收入 7 项（工资/奖金/理财/兼职/红包/退款/其他）
 - 注册时事务内为每个新用户自动生成
 
 ### 2.3 accounts
-- 类型枚举：`cash | wechat | alipay | bank | credit | other`
-- **余额不存字段**，实时计算：`initial_balance + income - expense + transfer_in - transfer_out`
+- 渠道枚举（历史兼容）：`cash | wechat | alipay | bank | credit | other`；资产分类（现行）：`asset_type`（`liquid | savings | investment | credit | loan | property | other`）
+- **余额唯一真源**：`accounts.balance`（Migration 017 起），由「有归属流水增减（`applyTxn`）」与「手填余额覆盖 + 推进 `balance_as_of_txn_id`（`setManualBalance`）」共同维护；历史补录快照（`date < latest`）只写 `asset_snapshots` 不覆盖实时余额（详见 §12）
 
 ### 2.4 transactions（核心）
 ```

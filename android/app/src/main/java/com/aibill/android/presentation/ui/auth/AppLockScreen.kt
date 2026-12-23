@@ -1,5 +1,8 @@
 package com.aibill.android.presentation.ui.auth
 
+import android.os.Build
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,22 +32,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
 import com.aibill.android.presentation.theme.PrimaryButtonBlock
 import com.aibill.android.presentation.theme.Tokens
 
 /**
  * 应用锁屏。
  *
- * 改造前是一个 64dp 的裸锁图标 + 两行字 + 一个 `SecondaryButton("重新验证")`，
- * 全部硬编码 dp，而且在锁屏这种「用户是被打断后回来看一眼」的场景下，
- * 最重要的信息（为什么被锁住）反而不显眼。
- *
- * 现在：
- * - 锁图标放进 88dp 的主色容器圆形里，形成明确的视觉焦点
- * - 补一句说明「已开启应用锁，返回时需要验证身份」—— 用户才不会再以为 App 崩了
- * - 主按钮改为整宽 `PrimaryButtonBlock`，触控区域达标
+ * 安全策略（fail-closed）：
+ * - API 30+ 使用 `BIOMETRIC_STRONG or DEVICE_CREDENTIAL`
+ * - API 26–29 降级使用 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`（API < 30 不支持 STRONG+DEVICE_CREDENTIAL 组合）
+ * - 硬件暂不可用或验证失败时保持锁定并展示原因，**绝不静默放行解锁**
  */
 @Composable
 fun AppLockScreen(
@@ -48,9 +49,19 @@ fun AppLockScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var authError by remember { mutableStateOf<String?>(null) }
+
+    val triggerAuth: () -> Unit = {
+        authError = null
+        showBiometricPrompt(
+            context = context,
+            onSuccess = onUnlocked,
+            onError = { msg -> authError = msg },
+        )
+    }
 
     LaunchedEffect(Unit) {
-        showBiometricPrompt(context, onUnlocked)
+        triggerAuth()
     }
 
     Surface(
@@ -100,28 +111,57 @@ fun AppLockScreen(
                     textAlign = TextAlign.Center,
                 )
 
+                if (authError != null) {
+                    Spacer(Modifier.size(Tokens.Spacing.md))
+                    Text(
+                        text = authError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
                 Spacer(Modifier.size(Tokens.Spacing.xxxl))
 
                 PrimaryButtonBlock(
                     text = "重新验证",
                     icon = Icons.Default.Shield,
-                    onClick = { showBiometricPrompt(context, onUnlocked) },
+                    onClick = triggerAuth,
                 )
             }
         }
     }
 }
 
-private fun showBiometricPrompt(context: android.content.Context, onSuccess: () -> Unit) {
-    val activity = context as? FragmentActivity ?: return
-    val biometricManager = BiometricManager.from(context)
-    val canAuth = biometricManager.canAuthenticate(
+private fun allowedAuthenticators(): Int {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
-    )
+    } else {
+        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    }
+}
+
+private fun showBiometricPrompt(
+    context: android.content.Context,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit,
+) {
+    val activity = context as? FragmentActivity ?: return
+    val authenticators = allowedAuthenticators()
+    val biometricManager = BiometricManager.from(context)
+    val canAuth = biometricManager.canAuthenticate(authenticators)
     if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-        // 设备不支持生物识别或未设置，直接放行
-        onSuccess()
+        val reason = when (canAuth) {
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                "设备未设置锁屏密码或生物识别，请先在系统设置中开启后重试"
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
+                "生物识别硬件暂时不可用，请稍后重试"
+            else ->
+                "当前设备不支持此身份验证方式，请检查系统锁屏设置"
+        }
+        onError(reason)
         return
     }
 
@@ -132,7 +172,12 @@ private fun showBiometricPrompt(context: android.content.Context, onSuccess: () 
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-            // 用户取消或系统错误，保持锁定
+            if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                errorCode != BiometricPrompt.ERROR_CANCELED
+            ) {
+                onError(errString.toString().ifBlank { "身份验证失败，请重试" })
+            }
         }
     }
 
@@ -140,10 +185,7 @@ private fun showBiometricPrompt(context: android.content.Context, onSuccess: () 
     val promptInfo = BiometricPrompt.PromptInfo.Builder()
         .setTitle("身份验证")
         .setSubtitle("验证以解锁 AiBill")
-        .setAllowedAuthenticators(
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        )
+        .setAllowedAuthenticators(authenticators)
         .build()
 
     prompt.authenticate(promptInfo)

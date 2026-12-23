@@ -186,10 +186,13 @@ export async function adminAiQualityRoutes(app: FastifyInstance): Promise<void> 
     const params: any[] = []
 
     if (days) {
-      const rangeDays = Math.min(Math.max(Number(days), 1), 365)
-      const sinceDate = new Date(Date.now() - rangeDays * 86400000).toISOString().slice(0, 19).replace('T', ' ')
-      conditions.push('l.created_at >= ?')
-      params.push(sinceDate)
+      const parsedDays = Number(days)
+      if (Number.isFinite(parsedDays)) {
+        const rangeDays = Math.min(Math.max(parsedDays, 1), 365)
+        const sinceDate = new Date(Date.now() - rangeDays * 86400000).toISOString().slice(0, 19).replace('T', ' ')
+        conditions.push('l.created_at >= ?')
+        params.push(sinceDate)
+      }
     }
 
     if (status && ['success', 'empty', 'error', 'timeout'].includes(status)) {

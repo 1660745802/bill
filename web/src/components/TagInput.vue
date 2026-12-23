@@ -38,6 +38,7 @@ function removeTag(tag: string) {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
   if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
     e.preventDefault()
     addTag(inputText.value)

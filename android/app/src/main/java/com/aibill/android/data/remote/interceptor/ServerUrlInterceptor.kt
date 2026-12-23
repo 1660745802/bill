@@ -50,15 +50,15 @@ class ServerUrlInterceptor @Inject constructor(
         // README 示例 serverUrl 不带 /api，无条件 drop 会把请求打到
         // /auth/login 导致全部 404（历史坑，被测试用例固化）。
         val baseHasApi = basePath.split("/").any { it.equals("api", ignoreCase = true) }
-        val pathSegments = originalUrl.pathSegments
-        val relativePath = if (baseHasApi && pathSegments.firstOrNull() == "api") {
-            pathSegments.drop(1).joinToString("/")
+        val encodedSegments = originalUrl.encodedPathSegments
+        val relativePath = if (baseHasApi && encodedSegments.firstOrNull() == "api") {
+            encodedSegments.drop(1).joinToString("/")
         } else {
-            pathSegments.joinToString("/")
+            encodedSegments.joinToString("/")
         }
         val newUrl = parsedBaseUrl.newBuilder()
             .encodedPath("$basePath/$relativePath")
-            .query(originalUrl.query)
+            .encodedQuery(originalUrl.encodedQuery)
             .build()
 
         val newRequest = originalRequest.newBuilder()

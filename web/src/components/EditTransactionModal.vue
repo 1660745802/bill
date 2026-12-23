@@ -95,6 +95,26 @@ async function requestClose() {
 const filteredCategories = computed(() => categories.value.filter((c: any) => c.type === type.value))
 const amountCents = computed(() => Math.round((parseFloat(amount.value) || 0) * 100))
 
+function selectType(next: 'expense' | 'income' | 'transfer') {
+  if (type.value === next) return
+  type.value = next
+  if (next === 'transfer') {
+    categoryId.value = null
+  } else {
+    targetAccountId.value = null
+    // 切换收支类型时若当前分类不属于新类型，立即清空避免提交极性错配的分类
+    if (categoryId.value != null && !categories.value.some((c: any) => c.id === categoryId.value && c.type === next)) {
+      categoryId.value = null
+    }
+  }
+}
+
+watch(accountId, (nextAcc) => {
+  if (type.value === 'transfer' && nextAcc != null && targetAccountId.value === nextAcc) {
+    targetAccountId.value = null
+  }
+})
+
 const TYPES = [
   { value: 'expense', label: '支出' },
   { value: 'income', label: '收入' },
@@ -116,13 +136,18 @@ async function handleSave() {
       tags: tags.value,
     }
     if (type.value === 'transfer') {
+      if (!targetAccountId.value) { error.value = '请选择转入账户'; return }
+      if (accountId.value != null && targetAccountId.value === accountId.value) {
+        error.value = '转出与转入账户不能相同'
+        return
+      }
       payload.category_id = null
       payload.target_account_id = targetAccountId.value
     } else {
       payload.category_id = categoryId.value
       payload.target_account_id = null
     }
-    if (accountId.value) payload.account_id = accountId.value
+    payload.account_id = accountId.value
 
     const { data } = await api.put(`/transactions/${tx.id}`, payload)
     if (data.code === 0) {
@@ -185,7 +210,7 @@ async function handleDelete() {
           type="button"
           class="chip flex-1 justify-center"
           :class="{ 'chip-active': type === t.value }"
-          @click="type = t.value"
+          @click="selectType(t.value)"
         >{{ t.label }}</button>
       </div>
 

@@ -247,7 +247,7 @@ function parseAlipay(content: string): RawParseResult {
       }
 
       // amount: 去掉空格，转浮点*100
-      const amountStr = amountRaw.replace(/[\s,]/g, '')
+      const amountStr = amountRaw.replace(/[¥￥\s,]/g, '')
       const amountFloat = parseFloat(amountStr)
       const amount = Math.round(amountFloat * 100)
       if (!Number.isFinite(amount) || amount <= 0) {
@@ -285,7 +285,10 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', authMiddleware)
 
   // POST /api/import/csv - 解析 CSV 账单预览
-  app.post('/api/import/csv', async (request: FastifyRequest, reply: FastifyReply) => {
+  app.post(
+    '/api/import/csv',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request: FastifyRequest, reply: FastifyReply) => {
     const body = importCsvSchema.safeParse(request.body)
     if (!body.success) {
       reply.code(400).send({

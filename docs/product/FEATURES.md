@@ -50,7 +50,7 @@
 
 **去重**：幂等重试按同一 `client_id`；导入重复按「同 user + type + amount + date + description」提示确认；
 App 通知去重**完全由客户端负责**（服务端不做）：包名+正文 hash、金额+渠道+包名 60s 窗口、DB 1s 去重；服务端只保存 `source_detail` 供追溯（**不是**拿它去重）。
-**交易状态**：`confirmed`（默认，入账）/ `pending`（App 自动识别候选，**不计入统计**）。
+**交易状态**：`confirmed`（默认，入账）/ `pending`（App 自动识别待审候选，轻量上云，**不计入统计与余额**，可在 Android 通知中心或 Web 账本页顶部一键确认入账）。
 金额单位（分）、日期格式（北京时间）等存储约定见 [DATA.md §1](../server/DATA.md)。
 
 ## 📋 功能现状（2026-10 核查）
@@ -66,22 +66,21 @@ App 通知去重**完全由客户端负责**（服务端不做）：包名+正�
 > AI 快速记账的解析链路含：入站预筛、`precheck` 云控判据、机械字段 `confidence`/`needs_review`、
 > 客户端拦截计数上报；接口细节见 [API.md 附录 C](../server/API.md)。
 
-### 已废弃（deprecated）—— **本表是唯一权威**
+### 已下线（removed / deprecated）—— **本表是唯一权威**
 
-以下功能在 Web 与 Android 均无可达入口，接口与数据表暂时保留，统一标记 deprecated。
+以下无客户端入口的功能路由已从服务端下线，对应数据表暂时保留以维持历史数据与 Dashboard 响应形状兼容。
 
-| 功能 | 废弃的接口 | 客户端现状 | 对应表 |
+| 功能 | 接口现状 | 客户端现状 | 对应表 |
 |------|-----------|-----------|--------|
-| 预算管理 | `/api/budgets/*` | 两端均无入口 | `budgets` |
-| 财务目标 | `/api/goals/*` | 两端均无引用 | `financial_goals` / `goal_progress` |
-| 订阅管理 | `/api/subscriptions/*` | 两端均无引用 | `subscriptions` |
-| AI 记忆（接口） | `/api/memories/*` | 两端均无引用 | ⚠️ `ai_memories` **表不可删**（见下） |
-| 资产快照（接口） | ~~`/api/assets/snapshot`、`/api/assets/trend`~~ | 两端无引用，路由不存在 | ⚠️ `asset_snapshots` **表不可删**（见下） |
+| 预算管理 | ~~`/api/budgets/*`~~（路由已下线） | 两端均无入口 | `budgets`（暂保留） |
+| 财务目标 | ~~`/api/goals/*`~~（路由已下线） | 两端均无引用 | `financial_goals` / `goal_progress`（暂保留） |
+| 订阅管理 | ~~`/api/subscriptions/*`~~（路由已下线） | 两端均无引用 | `subscriptions`（暂保留） |
+| 资产快照（旧接口） | ~~`/api/assets/snapshot`、`/api/assets/trend`~~（路由已下线） | 两端无引用 | ⚠️ `asset_snapshots` **表不可删**（见下） |
 
-**为什么标 deprecated 而不直接删**：接口仍可能被已发布客户端调用；数据表是否可删需要单独判定，不能因为「无入口」就清表。
+> 注：**AI 记账偏好**（`/api/memories/*` + `ai_memories`）已重新激活：Web「设置 → AI 记账偏好」可直接维护个人记账规则，解析与问答主流程实时注入 prompt。
 
 **两条硬约束（删表 = 故障，不是清理）**：
-- ⚠️ **`ai_memories` 表被主流程活跃读取**（解析与问答都读它注入 prompt，只取 `source='manual'`）。`ai_suggested` 没有写入方，但历史行仍在表里 → **只下线路由，表必须保留**。
+- ⚠️ **`ai_memories` 表被主流程活跃读写**（设置页维护 + 解析与问答注入 prompt）。
 - ⚠️ **`asset_snapshots` 表被四方活跃读写**（portfolio 曲线、dashboard/analysis 净资产、手填余额凭证）。删表会让这些端点集体 500。
 
 **兼容承诺**：`GET /api/stats/dashboard` 响应结构保持不变（仍含 `budget_progress` / `goals_top` /
